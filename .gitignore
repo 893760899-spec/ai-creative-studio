@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+release*/
+dev-profile/
+*.db
+*.sqlite
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db

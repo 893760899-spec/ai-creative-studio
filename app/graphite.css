@@ -1,0 +1,777 @@
+body.night {
+  --bg-canvas: #0b0b0d;
+  --bg-chrome: #121215;
+  --bg-surface: #19191e;
+  --bg-elevated: #23232a;
+  --bg-dock: rgba(24, 24, 29, 0.86);
+
+  --border-divider: rgba(255, 255, 255, 0.07);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-input: rgba(255, 255, 255, 0.12);
+  --border-input-focus: rgba(255, 255, 255, 0.34);
+  --top-specular: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+
+  --text-primary: #f4f4f6;
+  --text-secondary: #a1a1aa;
+  --text-muted: #858592;
+  --text-disabled: #565661;
+
+  --cta-bg: #f4f4f6;
+  --cta-bg-hover: #ffffff;
+  --cta-bg-active: #e4e4e7;
+  --cta-text: #0b0b0d;
+  --cta-shadow: 0 1px 2px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --btn-sec-bg: rgba(255, 255, 255, 0.05);
+  --btn-sec-hover: rgba(255, 255, 255, 0.095);
+  --btn-sec-border: rgba(255, 255, 255, 0.09);
+  --btn-ghost-hover: rgba(255, 255, 255, 0.065);
+
+  --nav-active-bg: rgba(255, 255, 255, 0.09);
+  --nav-active-border: rgba(255, 255, 255, 0.1);
+  --item-active-bg: rgba(255, 255, 255, 0.055);
+  --item-active-bar: rgba(255, 255, 255, 0.65);
+
+  --status-success: #34d399;
+  --status-success-bg: rgba(52, 211, 153, 0.1);
+  --status-warning: #fbbf24;
+  --status-danger: #f87171;
+  --status-danger-bg: rgba(248, 113, 113, 0.12);
+
+  --canvas-dot: rgba(255, 255, 255, 0.12);
+  --canvas-spotlight: radial-gradient(
+    620px 380px at 50% 44%,
+    rgba(255, 255, 255, 0.035),
+    transparent 72%
+  );
+  --img-outline: 1px solid rgba(255, 255, 255, 0.1);
+  --focus-ring: rgba(244, 244, 246, 0.72);
+}
+/* Canvas interaction states in both themes */
+.studioMark {
+  display: none;
+}
+.world .node.deckNode:not(.selected) .shotDeck,
+.world .node.deckNode .shotName[hidden] {
+  display: none;
+}
+.world .node.selected.deckNode {
+  z-index: 3;
+}
+.world .node .nodeTop button.shotName {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 65%;
+  gap: 6px;
+  height: 26px;
+  border: 0;
+  cursor: text;
+  text-align: left;
+  font-weight: 500;
+}
+.shotName .clip {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.shotName svg {
+  flex-shrink: 0;
+}
+.nodeTop .shotRename {
+  flex: 1;
+  width: 0;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.inspectHead h3 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.nodeTop [data-act="foldDeck"][aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.world .node.deckNode .picture.newShot > svg {
+  color: var(--quiet);
+  width: 26px;
+  height: 26px;
+  opacity: 0.7;
+  stroke-width: 1.5;
+}
+.world .wires g .wireHit {
+  stroke: transparent;
+  stroke-width: 20;
+  pointer-events: stroke;
+  cursor: default;
+  vector-effect: non-scaling-stroke;
+}
+.world .wires g .wireInk {
+  pointer-events: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.world .wires [data-edge] .snip {
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+.world .wires [data-edge]:hover .snip {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: all;
+}
+.world .wires [data-edge] .snip path {
+  pointer-events: none;
+}
+.world .wires [data-edge]:hover .wireInk {
+  stroke: var(--pm-accent);
+  stroke-width: 2.5;
+}
+.draftWire {
+  color: var(--pm-accent);
+}
+body .world .node.deckNode .shotDeck {
+  padding: 0;
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: 0 8px 28px #191b3412;
+  border: 1px solid var(--edge);
+}
+.world .node.deckNode .shotDeck .deckBody {
+  background: transparent;
+  padding: 11px 12px 9px;
+  border-radius: inherit;
+}
+.world .node.deckNode .deckActions {
+  gap: 4px;
+  border-top: 1px solid var(--edge);
+  margin-top: 5px;
+  padding-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+body .world .node .deckActions button:not(.launch) {
+  padding: 0 6px;
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+  flex-shrink: 0;
+  gap: 4px;
+}
+body .world .node .deckActions button[data-id="type"] {
+  padding-inline: 7px;
+  color: var(--pm-accent);
+  background: var(--subtle);
+}
+body .world .node .deckActions button[data-id="model"] {
+  text-align: left;
+  max-width: 146px;
+  flex: 0 1 auto;
+  min-width: 74px;
+  font-weight: 600;
+}
+body .world .node .deckActions .deckCost {
+  margin-right: 2px;
+  color: var(--quiet);
+  flex-shrink: 0;
+}
+body .world .node .deckActions button.launch {
+  flex-shrink: 0;
+}
+body .world .node .deckActions button[data-act="deckAt"] {
+  color: var(--quiet);
+  background: transparent;
+}
+body .world .node .deckActions button:hover:not(.launch) {
+  background: var(--subtle);
+  color: var(--pm-accent);
+}
+body .world .node .deckActions button[data-act="deckTime"] svg {
+  width: 13px;
+  height: 13px;
+}
+body .world .node .deckActions button[data-act="deckTime"] {
+  padding-inline: 5px;
+}
+body .world .node .deckActions button[data-act="formats"] {
+  min-width: 36px;
+}
+body .world .node .deckActions button[data-act="deckAt"] {
+  padding-inline: 4px;
+}
+body .world .node .deckActions button[data-id="resolution"] {
+  padding-inline: 4px;
+}
+
+/* Use the same graphite palette in the window chrome, canvas and dialogs. */
+body.night {
+  color-scheme: dark;
+  --paper: var(--bg-surface);
+  --surface: var(--bg-elevated);
+  --subtle: var(--nav-active-bg);
+  --quiet: var(--text-secondary);
+  --block: var(--text-primary);
+  --edge: var(--border-subtle);
+  --stroke: var(--border-strong);
+  --line: var(--border-divider);
+  --mute: var(--text-muted);
+  --p: var(--text-primary);
+  --pm-accent: var(--text-primary);
+  --pm-ink: var(--text-primary);
+  --tile-fill: var(--bg-elevated);
+  --ridge: 0 8px 24px #0005, var(--top-specular);
+  --check-bg: var(--bg-elevated);
+  --check-soft: var(--nav-active-bg);
+  --check-label: var(--text-secondary);
+  --check-ok: var(--status-success);
+  --check-note: var(--status-success-bg);
+  --check-alert: var(--status-warning);
+  --check-amber: #fbbf241a;
+  --check-outline: var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+body.night :is(header, #nav, #view .bar) {
+  background: var(--bg-chrome);
+  border-color: var(--border-divider);
+  color: var(--text-primary);
+}
+body.night :is(#view, #feed, .canvas, .empty, .foot) {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+body.night :is(.foot, .hint, .label, small, .muted, .public, #report) {
+  color: var(--text-muted);
+}
+body.night :is(.empty h2, .bar b, h3, .tile .clip, #fly b, .promptText) {
+  color: var(--text-primary);
+}
+body.night
+  :is(
+    button,
+    select,
+    textarea,
+    input,
+    .search,
+    .tile,
+    .bubble,
+    .fileOps,
+    .bill,
+    .review,
+    .inspector,
+    dialog
+  ) {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+body.night :is(input, select, textarea, .search) {
+  border-color: var(--border-input);
+  box-shadow: none;
+}
+body.night
+  :is(
+    .search input,
+    .composer textarea,
+    .plain,
+    .task,
+    .tools .choice,
+    .time-toggle,
+    .formatBtn
+  ) {
+  background: transparent;
+  color: var(--text-secondary);
+  border-color: transparent;
+  box-shadow: none;
+}
+body.night :is(input, textarea)::placeholder {
+  color: var(--text-muted);
+}
+body.night :is(textarea, input):focus {
+  border-color: var(--border-input-focus);
+  box-shadow: none;
+  color: var(--text-primary);
+}
+body.night
+  :is(
+    .active,
+    .soft,
+    .tag,
+    .tile.chosen,
+    .option.active,
+    .formats button.active
+  ) {
+  background: var(--nav-active-bg);
+  border-color: var(--nav-active-border);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+body.night :is(button, select, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+body.night :is(.composer, .shotDeck) textarea:focus-visible {
+  outline: none;
+}
+body.night svg.lucide {
+  stroke: currentColor;
+  stroke-width: 1.65;
+}
+body.night :is(.danger, .error) {
+  color: var(--status-danger);
+}
+body.night .danger {
+  background: var(--status-danger-bg);
+}
+body.night :is(.doneLine span, .isLive, .success) {
+  color: var(--status-success);
+}
+body.night button:disabled {
+  color: var(--text-disabled);
+  opacity: 1;
+}
+body.night
+  :is(#modal, #fly, #duration, #suggest, .inspector, [popover], dialog) {
+  overscroll-behavior: contain;
+}
+body.night
+  :is(
+    #fly,
+    #duration,
+    #suggest,
+    .nodePop,
+    .pmConfirm,
+    #toast,
+    .fileOps,
+    [popover]
+  ) {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+  box-shadow: var(--ridge);
+}
+body.night :is(#fly, #duration, #suggest) button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+body.night :is(#fly, #duration, #suggest) button:is(.active, .keyActive) {
+  background: var(--nav-active-bg);
+  color: var(--text-primary);
+}
+body.night :is(dialog, #modal:has(.libbar), #generationReview.confirmJob) {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--ridge);
+}
+body.night #modal .routeOptions button.selected {
+  background: var(--nav-active-bg);
+  border-color: var(--border-input-focus);
+}
+body.night #reviewIssue button,
+body.night #generationReview.confirmJob .closeCheck {
+  background: var(--btn-sec-bg);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+body.night ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+body.night ::-webkit-scrollbar-track {
+  background: transparent;
+}
+body.night ::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+body.night #connection {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--btn-sec-bg);
+  color: var(--text-secondary);
+}
+body.night #connection:has(.on) {
+  background: var(--status-success-bg);
+  color: var(--status-success);
+}
+body.night #connection .dot.on {
+  background: var(--status-success);
+}
+body.night .bar .uploadMode {
+  background: #ffffff0f;
+  color: #d4d4d8;
+  border: 0;
+  border-radius: 999px;
+  height: 28px;
+}
+body.night .bar .uploadMode svg {
+  color: inherit;
+}
+body.night
+  :is(
+    #nav > button,
+    .canvasActions .plain,
+    .line button,
+    .result .plain,
+    .task button,
+    .bubble footer button
+  ) {
+  box-shadow: none;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+}
+body.night #nav > button.active {
+  background: var(--nav-active-bg);
+  box-shadow: var(--top-specular);
+  border-color: var(--nav-active-border);
+  color: var(--text-primary);
+}
+body.night #nav > button.new,
+body.night #nav > button.new:not(.purple, .active):not(:hover),
+body.night header button[data-act="settings"],
+body.night .boardIntro button[data-act="choose"],
+body.night #feed .gallery button[data-act="preview"] {
+  color: var(--text-primary);
+  border: 1px solid var(--btn-sec-border);
+  background: var(--btn-sec-bg);
+  border-radius: 8px;
+  height: 34px;
+  padding: 0 16px 0 14px;
+  box-shadow: none;
+}
+body.night #nav > button.new {
+  width: 100%;
+  justify-content: center;
+}
+body.night #nav .line {
+  position: relative;
+  color: var(--text-secondary);
+  background: transparent;
+  border-color: transparent;
+}
+body.night #nav .line.active {
+  background: var(--item-active-bg);
+  color: var(--text-primary);
+}
+body.night #nav .line.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 2.5px;
+  border-radius: 5px;
+  background: var(--item-active-bar);
+}
+body.night #nav .line button {
+  opacity: 0.65;
+}
+body.night #nav .line:focus-within button {
+  opacity: 1;
+}
+
+body.night .plane {
+  background-color: var(--bg-canvas);
+  background-image: var(--canvas-spotlight),
+    radial-gradient(circle, var(--canvas-dot) 1.15px, transparent 1.15px);
+  background-size:
+    100% 100%,
+    24px 24px;
+}
+body.night :is(.boardIntro, .empty) > svg {
+  display: none;
+}
+body.night .studioMark {
+  width: 68px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 18px;
+  border-radius: 18px;
+  border: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, #ffffff14, #ffffff06);
+  box-shadow:
+    0 12px 32px #0007,
+    inset 0 1px 0 #ffffff1f;
+}
+body.night .studioMark svg {
+  width: 32px;
+  height: 32px;
+}
+body.night .plane .dock {
+  background: var(--bg-dock);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow:
+    0 10px 30px #0007,
+    var(--top-specular);
+  padding: 4px;
+}
+body.night .plane .dock button {
+  color: var(--text-secondary);
+  border: 0;
+  background: transparent;
+}
+body.night .wires g {
+  color: var(--text-muted);
+}
+body.night .wires g.lit {
+  color: var(--text-secondary);
+}
+body.night .world .node.deckNode .picture.newShot {
+  background: var(--bg-surface) !important;
+  border-color: var(--border-strong);
+}
+body.night .world .node.deckNode .shotName {
+  background: transparent;
+  color: var(--text-secondary);
+}
+body.night .world .node.deckNode.selected .shotName {
+  color: var(--text-primary);
+}
+body.night .world .node .shotVisual .jack {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+body.night .world .node .shotVisual .corner {
+  border-color: var(--text-secondary);
+  background: var(--bg-canvas);
+}
+body.night .world .node .shotVisual .previewMark {
+  background: #101014cc !important;
+  color: var(--text-primary);
+}
+body.night .world .node.deckNode .shotDeck,
+body.night #view .composer {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-input);
+  box-shadow:
+    0 12px 32px #0006,
+    var(--top-specular);
+  border-radius: 16px;
+}
+body.night #view :is(.composer, .node.deckNode .shotDeck):focus-within {
+  border-color: var(--border-input-focus);
+}
+body.night .world .node.deckNode .shotDeck .deckBody {
+  background: transparent;
+}
+body.night .world .node .shotDeck button:not(.launch) {
+  color: var(--text-secondary);
+  background: transparent;
+}
+body.night .world .node .shotDeck .deckAssets button[data-act="nodeAdd"] {
+  background: var(--btn-sec-bg);
+  color: var(--text-primary);
+}
+body.night
+  .world
+  .node
+  .shotDeck
+  .deckActions
+  button:is([data-id="model"], [data-id="type"]) {
+  color: var(--text-primary);
+}
+body.night .world .node .shotDeck .deckActions button[data-id="model"] {
+  background: var(--btn-sec-bg);
+}
+body.night .world .node .shotDeck .deckActions button[data-id="type"] {
+  margin-right: -3px;
+}
+body.night #view .composer .promptbar button {
+  background: #ffffff0b;
+  border: 0;
+  border-radius: 999px;
+  color: var(--text-secondary);
+}
+body.night #view .composer textarea {
+  color: var(--text-primary);
+  background: transparent;
+}
+body.night #view .composer .tools {
+  border-top: 1px solid var(--border-divider);
+}
+body.night #view .tools button:not(.purple) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+body.night #view .tools button[data-id="type"] {
+  color: var(--text-primary);
+}
+body.night #view .tools .switch input {
+  background: var(--text-disabled) !important;
+}
+body.night #view .tools .switch input:checked {
+  background: var(--cta-bg) !important;
+}
+body.night #view .tools .switch input:checked:before {
+  background: var(--bg-chrome);
+}
+body.night :is(.strip .add, .picture, #suggest .row, .tile > .picture) {
+  background: var(--btn-sec-bg);
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+body.night #view .composer .strip .add {
+  background: var(--btn-sec-bg);
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+body.night .thumb .pin {
+  background: #121215bb;
+  color: var(--text-primary);
+}
+body.night .thumb .locked {
+  background: var(--cta-bg);
+  color: var(--cta-text);
+}
+body.night #feed .result,
+body.night #feed .gallery > div {
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--ridge);
+  color: var(--text-primary);
+}
+body.night #feed .gallery > div {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+body.night #feed .gallery > div > button {
+  align-self: flex-start;
+  margin-top: auto;
+}
+body.night #feed .result:has(.gallery) {
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  border: 0;
+}
+body.night #feed .result img.media {
+  outline: var(--img-outline);
+  outline-offset: -1px;
+  border-radius: 8px;
+}
+body.night #feed .result > .row:first-child small {
+  background: var(--btn-sec-bg);
+}
+body.night #feed .result .row button:not(.purple),
+body.night #feed .result .doneLine button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+body.night #feed .result .screen {
+  border-radius: 8px;
+  background: var(--bg-canvas);
+}
+body.night #feed .bubble {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+body.night :is(.composer, .inspector) .tools .purple svg {
+  transform: translateX(1px);
+  stroke-width: 2;
+}
+body.night
+  :is(
+    button.purple,
+    #generationReview.confirmJob button.purple[value="go"],
+    .node .shotDeck button.launch
+  ) {
+  color: var(--cta-text) !important;
+  background: var(--cta-bg) !important;
+  border: 0;
+  box-shadow: var(--cta-shadow);
+  font-weight: 600;
+  filter: none;
+}
+@media (hover: hover) {
+  body.night ::-webkit-scrollbar-thumb:hover {
+    background: #ffffff3d;
+  }
+  body.night
+    :is(
+      button:not(.purple, .launch, .corner, .jack, .shotName, .chipPic),
+      #nav .line
+    ):hover {
+    background: var(--btn-ghost-hover) !important;
+    color: var(--text-primary);
+  }
+  body.night #nav .line:hover button {
+    opacity: 1;
+  }
+  body.night #view .composer .promptbar button:hover {
+    background: var(--nav-active-bg) !important;
+  }
+  body.night
+    :is(
+      button.purple,
+      #generationReview.confirmJob button.purple[value="go"],
+      .node .shotDeck button.launch
+    ):hover {
+    background: var(--cta-bg-hover) !important;
+    color: var(--cta-text) !important;
+  }
+}
+body.night
+  :is(
+    button.purple,
+    #generationReview.confirmJob button.purple[value="go"],
+    .node .shotDeck button.launch
+  ):active {
+  background: var(--cta-bg-active) !important;
+}
+
+body.night #view #suggest .originTabs button[aria-pressed="true"] {
+  background: var(--nav-active-bg);
+  color: var(--text-primary);
+}
+body.night #view .composer .tools button:hover {
+  box-shadow: none;
+}
+body.night .world .node.deckNode .deckActions button[data-act="deckAt"] {
+  margin-left: 2px;
+}
+body.night #view .bar .uploadMode svg {
+  color: var(--text-secondary);
+}
+body.night .world .node.deckNode .shotDeck .deckBody textarea {
+  color: var(--text-primary);
+}
+body.night #view .composer #estimate {
+  color: var(--text-secondary);
+}
+body.night .world .node.deckNode .shotDeck .deckCost {
+  color: var(--text-secondary);
+}
+body.night .world .node.deckNode .shotDeck .deckActions .launch {
+  box-shadow: var(--cta-shadow);
+}
+body.night #nav .search:focus-within {
+  border-color: var(--border-input-focus);
+}
+body.night #nav .search input:focus-visible {
+  outline: none;
+}
+body.night .world .node .shotVisual .shotName:focus-visible {
+  outline-color: var(--focus-ring);
+}
