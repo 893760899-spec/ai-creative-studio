@@ -1,0 +1,168 @@
+.flowFolders {
+  border-radius: 10px;
+  background: #8585950c;
+  padding: 10px 13px;
+}
+.flowFolders summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+.flowFolders[open] summary {
+  margin-bottom: 12px;
+}
+#modal .shelf #sGrid {
+  grid-auto-rows: max-content;
+  align-items: start;
+  gap: 16px 12px;
+}
+#modal .shelf #sGrid .sTile {
+  height: auto !important;
+  min-height: max-content !important;
+  overflow: hidden;
+  display: flex;
+  gap: 5px;
+  padding: 9px;
+}
+#modal #sGrid .sTile > .row {
+  flex: none;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+#modal .sTile .sPic {
+  aspect-ratio: 1.2;
+  min-height: 0;
+}
+#modal #sGrid .sTile .mini {
+  padding: 5px 8px;
+  min-width: 0;
+  height: 27px;
+}
+body
+  .world
+  .node.deckNode
+  .picture.fullBleed[style*="aspect-ratio"]
+  :is(img, video) {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  position: absolute !important;
+  inset: 0 !important;
+}
+body .world .node .picture.fullBleed video[controls] {
+  pointer-events: auto !important;
+}
+body .world .node.deckNode .picture {
+  position: relative !important;
+}
+body .world .node .picture:has(video[controls]):after {
+  display: none !important;
+}
+.flowBusy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: linear-gradient(130deg, #7976df20, #9793f234, #8984c814);
+  pointer-events: none;
+}
+.flowBusy:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 24%,
+    #9891ea44,
+    transparent 75%
+  );
+  animation: flowSweep 2.7s infinite;
+}
+.flowBusy span {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 3px solid #8885cc38;
+  border-top-color: #9186ef;
+  animation: flowSpin 1.1s linear infinite;
+}
+.flowBusy b {
+  font-size: 13px;
+}
+@keyframes flowSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes flowSweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flowBusy:before,
+  .flowBusy span {
+    animation: none;
+  }
+}
+body .world .shotDeck textarea.flowCovered,
+body .inspector textarea.flowCovered {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+.flowText {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+  color: var(--pm-ink, inherit);
+}
+.flowText span {
+  pointer-events: auto;
+  color: #6250da;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: #8172fd16;
+}
+.night .flowText span {
+  color: #c0b5ff;
+}
+.flowText span:hover {
+  background: #8677ea40;
+}
+
+.world .refBundle {
+  position: absolute;
+  width: 154px;
+  display: grid;
+  gap: 9px;
+  padding: 9px;
+  border-radius: 13px;
+  background: var(--paper);
+  color: inherit;
+  border: 1px solid var(--edge);
+  box-shadow: 0 5px 16px #0001;
+  font-size: 12px;
+  z-index: 1;
+}
+.refBundle div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+}
+.refBundle img {
+  width: 100%;
+  height: 64px;
+  object-fit: contain;
+  border-radius: 5px;
+  background: #8881;
+}

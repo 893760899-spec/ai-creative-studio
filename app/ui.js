@@ -67,10 +67,12 @@ const result = (n) => n.asset || visible(n)?.result;
 const version = (n, t) => "V" + (versions(n).indexOf(t) + 1);
 const names = { video: "视频", image: "图片", audio: "音频" };
 const pretty = (m) =>
+  imageProfile(m)?.alias ||
   m
     ?.replace("seedance-", "Seedance ")
     .replace("-flash", " Flash")
-    .replace("gpt-image-", "GPT Image ") || "未配置模型";
+    .replace("gpt-image-", "GPT Image ") ||
+  "未配置模型";
 function draft(type = "video") {
   return {
     type,
@@ -89,6 +91,7 @@ function project(mode) {
   return {
     id: uid(),
     mode,
+    lightChat: mode === "chat",
     uploadPolicy: db.cos ? "cosFirst" : "public",
     name: mode === "chat" ? "新对话" : "新画布",
     nodes: [],
@@ -136,6 +139,7 @@ function show(title, html, wide = false) {
   icons();
 }
 function save() {
+  for (const p of state.projects) if (p.agent || p.plan) revision(p);
   indexCache = null;
   clearTimeout(draftTimer);
   return api("save", state);
@@ -148,12 +152,10 @@ function nav() {
   $("#nav").innerHTML =
     btn("chat", "对话创作", "message-square", canvas() ? "plain" : "active") +
     btn("canvas", "无限画布", "infinity", canvas() ? "active" : "plain") +
+    btn("sOpen", "素材库", "folder-open", "plain") +
     "<hr>" +
     btn("new", canvas() ? "新建画布" : "新建对话", "plus", "new") +
     `<label class="row search">${ico("search")}<input id="search" value="${esc(search)}" placeholder="搜索${canvas() ? "画布" : "对话"}"></label><div class="label">${canvas() ? "画布项目" : "历史对话"}</div><div class="navlist"></div>` +
-    btn("products", "商品档案", "package", "plain quick") +
-    btn("library", "素材库", "folder-open", "plain quick") +
-    btn("history", "任务记录", "history", "plain quick") +
     btn("more", "更多", "ellipsis", "plain quick");
   navList();
   icons();
@@ -346,7 +348,8 @@ function controls(d, again = false) {
     });
   const video = d.type === "video",
     models = db.models[d.type];
-  if (!models.includes(d.model)) d.model = models[0] || "";
+  if (!models.includes(d.model) && !selected()?.managed)
+    d.model = models[0] || "";
   if (!video && d.shape) d.size = pixels(d);
   if (d.model.endsWith("flash") && d.resolution === "4k") d.resolution = "720p";
   const select = (field, items, label, cls = "") =>
@@ -357,7 +360,7 @@ function controls(d, again = false) {
       })
       .join("")}</select>`;
   return `${bindingChip(d)}${!canvas() && P().backup ? btn("restore", "切换回上份草稿", "undo", "mini") : ""}${strip(d)}
- <div id="reviewIssue" role="alert" hidden></div><div id="suggest"></div><div class="promptbar"><small>${video ? "拖入或粘贴素材" : d.imageMode === "edit" ? "1–16 张图片 · 直接提交，不公开" : "不带图为文生图 · 添加图片自动图生图"} </small>${gap}${btn("products", "商品", "package", "plain")}${btn("mentions", "引用", "at-sign", "plain")}${btn("star", "收藏", "star", "plain") + btn("favorites", "提示词库", "book-open", "plain")}</div>
+ <div id="reviewIssue" role="alert" hidden></div><div id="suggest"></div><div class="promptbar"><small>${video ? "拖入或粘贴素材" : d.imageMode === "edit" ? "1–16 张图片 · 直接提交，不公开" : "不带图为文生图 · 添加图片自动图生图"} </small>${gap}${btn("products", "商品", "package", "plain")}${P().lightChat ? "" : btn("mentions", "引用", "at-sign", "plain")}${btn("star", "收藏", "star", "plain") + btn("favorites", "提示词库", "book-open", "plain")}</div>
  <textarea data-field="prompt" placeholder="${video ? "描述主体、动作和镜头变化，输入 @ 引用素材…" : d.imageMode === "edit" ? "描述要保留的细节和需要修改的部分…" : "描述想要生成的图片、构图与光线…"}">${esc(d.prompt)}</textarea>
  <div class="tools">${select(
    "type",
@@ -468,9 +471,13 @@ function actions(k) {
   );
 }
 function keepPlayers(el) {
-  const saved = Array.from(el.querySelectorAll("video.media,audio.media"));
+  const saved = Array.from(
+    el.querySelectorAll("video.media,audio.media,.picture video[controls]"),
+  );
   return () => {
-    for (const player of el.querySelectorAll("video.media,audio.media")) {
+    for (const player of el.querySelectorAll(
+      "video.media,audio.media,.picture video[controls]",
+    )) {
       const at = saved.findIndex((v) => v.src === player.src);
       if (at >= 0) {
         const v = saved.splice(at, 1)[0];
@@ -592,7 +599,7 @@ function inspect() {
     `<div class="row inspectHead">${ico(f ? "layers" : "clapperboard")}<h3>${f ? "素材详情" : esc(shotTitle(n))}</h3>${gap}${sq("connect", "link", n.id, "自定义连线")}${sq("drop", "trash-2", n.id, "移除卡片")}</div>` +
     (f
       ? `${media(f.id, true)}<p class="clip">${esc(f.name)}</p><div class="stack">${btn("replace", "替换素材卡", "replace", "", f.id) + btn("attach", "加入已有分镜", "link", "", f.id) + btn("from", "作为新分镜参考", "plus", "soft", f.id) + btn("link", "复制图片或素材直链", "link-2", "", f.id) + btn("export", "下载", "download", "", f.id)}</div>`
-      : `<div class="label">参考素材与提示词</div>${ts[0]?.status === "待核对" ? '<p class="error">本次待核对。预览保留上次成片，请先核对账单。</p>' : ""}${controls(n.d, ts.length > 0)}<p class="hint">修改仅作用于下次生成，已完成的版本会保留。</p>${ts.map((t) => "<hr><b>" + version(n, t) + " · " + esc(summary(t.d)) + '</b><p class="hint">' + esc(t.d.prompt) + "</p>" + status(t) + (t.result ? media(t.result, true) + `<div class="row wrap">${btn("adopt", n.adopt === t.id ? "已采用" : "采用", "check", "mini", t.id) + btn("compare", "对比", "columns-2", "mini", t.id) + btn("export", "下载", "download", "mini", t.result) + btn("from", "新镜头", "plus", "mini", t.result)}</div>` : "")).join("")}`);
+      : `<div class="label">参考素材与提示词</div>${ts[0]?.status === "待核对" ? '<p class="error">本次待核对。预览保留上次成片，请先核对账单。</p>' : ""}${panelAI(n)}${controls(n.d, ts.length > 0)}<p class="hint">修改仅作用于下次生成，已完成的版本会保留。</p>${ts.map((t) => "<hr><b>" + version(n, t) + " · " + esc(summary(t.d)) + '</b><p class="hint">' + esc(t.d.prompt) + "</p>" + status(t) + (t.result ? media(t.result, true) + `<div class="row wrap">${btn("adopt", n.adopt === t.id ? "已采用" : "采用", "check", "mini", t.id) + btn("compare", "对比", "columns-2", "mini", t.id) + btn("export", "下载", "download", "mini", t.result) + btn("from", "新镜头", "plus", "mini", t.result)}</div>` : "")).join("")}`);
   icons();
 }
 let drag;
@@ -601,7 +608,7 @@ document.addEventListener("pointerdown", (e) => {
   if (
     !b ||
     e.target.closest(
-      ".dock,button,textarea,input,.boardIntro,#suggest,.shotDeck",
+      ".dock,button,video[controls],textarea,input,.boardIntro,#suggest,.shotDeck",
     ) ||
     e.button !== 0
   )
@@ -721,9 +728,7 @@ function policyDialog() {
             '<button data-act="setPolicy" data-id="' +
             k +
             '" ' +
-            ((db.cos && k === "public") || (!db.cos && k === "cosFirst")
-              ? "disabled"
-              : "") +
+            (!db.cos && k === "cosFirst" ? "disabled" : "") +
             ' class="' +
             (chosen ? "selected" : "") +
             '">' +
@@ -749,7 +754,7 @@ function policyDialog() {
                   : "请先在 API 设置中接入 COS。未配置时不能上传视频参考。"
                 : k === "public"
                   ? db.cos
-                    ? "已接入 COS。需要自动切换时，请选“腾讯云优先”。"
+                    ? "仅使用已勾选的临时站点。持链接者可读取。"
                     : "使用已勾选的临时站点。持链接者可读，每次上传前确认。"
                   : "仅使用文字生成。禁止上传参考、图生图和手动获取直链。") +
             "</small></span>" +
@@ -943,7 +948,7 @@ function confirmJob(d, review) {
         cards +
         "</div>"
       : "") +
-    '<details class="checkPrompt"><summary>查看实际提交的提示词</summary><p>' +
+    '<details open class="checkPrompt"><summary>查看实际提交的提示词</summary><p>' +
     esc(review.resolved) +
     "</p></details>" +
     '<div class="checkRoute ' +
@@ -1069,6 +1074,7 @@ async function send() {
   const current = D(),
     p = P(),
     n = selected();
+  gateAI(p, n);
   References.sync(current, asset);
   try {
     Catalog.validateTemplate(current);
@@ -1105,13 +1111,29 @@ async function send() {
   if (snapshot !== JSON.stringify(D()) || p !== P() || n !== selected())
     return toast("草稿已更改，请重新确认");
   if (reviewed.issue) return showReviewIssue(reviewed.issue, reviewed.index);
+  const rev = revision(p);
   if (!(await confirmJob(d, reviewed))) return;
+  need(revision(p) === rev, "项目有修改，请重新审批");
+  gateAI(p, n);
   if (snapshot !== JSON.stringify(D()) || p !== P() || n !== selected())
     return toast("草稿已更改，请重新确认");
   const k = await api("create", {
     ...args,
     confirmed: true,
     ticket: reviewed.ticket,
+    operation:
+      p.plan?.node === n?.id &&
+      p.plan?.revision === rev &&
+      p.plan?.expires > Date.now()
+        ? p.plan.operation_id
+        : uid(),
+    approval: {
+      revision: rev,
+      confirmedAt: Date.now(),
+      refs: n?.bindingsAI,
+      previous: n?.dep,
+      estimate: d.estimate,
+    },
   });
   if (!k) return;
   if (p.mode === "chat") {
@@ -1156,7 +1178,6 @@ async function act(a, id, el) {
     case "uploadPolicy":
       return policyDialog();
     case "setPolicy":
-      if (db.cos && id === "public") return;
       p.uploadPolicy = id;
       await save();
       close();
@@ -1241,7 +1262,9 @@ async function act(a, id, el) {
     case "more": {
       const r = el.getBoundingClientRect();
       return popup(
-        btn("settingsPage", "备份迁移", "archive", "plain", "archive") +
+        btn("products", "商品档案", "package", "plain") +
+          btn("history", "任务记录", "history", "plain") +
+          btn("settingsPage", "备份迁移", "archive", "plain", "archive") +
           btn("copyAll", "复制项目提示词", "copy", "plain") +
           btn(
             "theme",
@@ -1367,7 +1390,7 @@ async function act(a, id, el) {
     case "about":
       return show(
         "关于工作台",
-        "<p>AI Creative Studio 1.5.3</p><p>素材与草稿保存在本机，卸载默认保留用户数据。</p>" +
+        "<p>AI Creative Studio 1.6.8</p><p>素材与草稿保存在本机，卸载默认保留用户数据。</p>" +
           btn("uninstall", "卸载工作台", "trash-2", "danger"),
       );
     case "cloud":
@@ -1400,7 +1423,11 @@ async function act(a, id, el) {
       );
       if (db.cos)
         for (const x of state.projects)
-          if (!["private", "blocked"].includes(x.uploadPolicy))
+          if (
+            !["public", "unselected", "private", "blocked"].includes(
+              x.uploadPolicy,
+            )
+          )
             x.uploadPolicy = "cosFirst";
       await save();
       $(".uploadMode").outerHTML = policyButton();
@@ -1459,7 +1486,16 @@ async function act(a, id, el) {
         let name = /^(图片|视频|音频)\d+$/.test(base) ? base + "原件" : base,
           j = 1;
         while (Object.values(d.aliases || {}).includes(name)) name = base + ++j;
-        addRefs([id]);
+        if (
+          canvas() &&
+          (selected()?.managed ||
+            P().agent ||
+            resources(P()).some((r) => r.file === id))
+        ) {
+          const found = resources(P()).filter((r) => r.file === id);
+          if (found.length !== 1) return openShelf();
+          shelfBind(P(), selected(), found);
+        } else addRefs([id]);
         if (!d.refs.includes(id)) return;
         d.aliases[id] = name;
       }
@@ -1504,7 +1540,9 @@ async function act(a, id, el) {
       suggest();
       return save();
     }
-    case "connect":
+    case "connect": {
+      const left = id.startsWith("left|");
+      id = id.split("|").at(-1);
       return show(
         "自定义连线 · 再点一次取消",
         '<div class="stack">' +
@@ -1518,21 +1556,22 @@ async function act(a, id, el) {
                   : "") + (x.asset ? asset(x.asset).name : shotTitle(x)),
                 "link",
                 "",
-                "" + id + "|" + x.id,
+                left ? x.id + "|" + id : id + "|" + x.id,
               ),
             )
             .join("") +
-          "</div><p>自定义连线只标记关系。实际生成请添加参考素材。</p>",
+          "</div><p>上游右侧输出 → 下游左侧输入</p>",
       );
+    }
     case "edge": {
-      const pair = id.split("|");
-      p.edges ??= [];
-      p.edges = p.edges.some((e) => e.join("|") === id)
-        ? p.edges.filter((e) => e.join("|") !== id)
-        : [...p.edges, pair];
+      const [x, y] = id.split("|").map((k) => p.nodes.find((o) => o.id === k));
       close();
-      wires();
-      return save();
+      if (flowLinks(p).some(([a, b]) => a === x.id && b === y.id)) {
+        cutFlow(p, x, y);
+        board();
+        return save();
+      }
+      return joinCards(x, y);
     }
     case "nodeAdd": {
       const r = el.getBoundingClientRect();
@@ -1629,7 +1668,20 @@ async function act(a, id, el) {
       return toast("正在处理原任务");
     case "adopt": {
       const n = selected();
+      if (n.managed && id !== n.adopt) {
+        need(!n.stale, "请重新核对前段");
+        need(
+          await askStudio(
+            "审核并采用本版？",
+            "请核对人物、包装、动作衔接、声音和对白。更换版本将要求下游重新确认。",
+            "审核通过",
+          ),
+          "已取消",
+        );
+      }
       n.adopt = n.adopt === id ? null : id;
+      invalidateAI(p, n);
+      flowSync(p);
       board();
       await save();
       return toast(
@@ -1759,7 +1811,7 @@ async function act(a, id, el) {
     case "library":
       return library();
     case "choose":
-      return library(true);
+      return openShelf();
     case "toggle": {
       basket = basket.includes(id)
         ? basket.filter((k) => k !== id)
@@ -1811,7 +1863,25 @@ async function act(a, id, el) {
       return addRefs(ids);
     }
     case "remove":
+      if (canvas() && selected()?.feed?.includes(id)) {
+        const n = selected(),
+          src = p.nodes.find((o) => o.d && flowSource(p, o)?.result === id);
+        if (src) {
+          cutFlow(p, src, n);
+          board();
+          return save();
+        }
+      }
       if (D().product?.main === id) delete D().product;
+      if (canvas() && selected()?.managed) {
+        const n = selected(),
+          b = n.bindingsAI?.find((x) => recordAI(P(), x)?.file === id);
+        if (b) {
+          shelfBind(P(), n, [recordAI(P(), b)]);
+          board();
+          return save();
+        }
+      }
       detachRef(D(), id);
       refreshControls();
       return save();
@@ -2061,12 +2131,38 @@ async function act(a, id, el) {
         for (const { d } of p.nodes) {
           if (!d) continue;
           if (d.product?.main === k) delete d.product;
+          const shot = p.nodes.find((x) => x.d === d);
+          if (
+            shot?.managed &&
+            shot.bindingsAI?.some((b) => recordAI(p, b)?.file === k)
+          ) {
+            shot.bindingsAI = shot.bindingsAI
+              .filter((b) => recordAI(p, b)?.file !== k)
+              .map((b, i) => ({
+                ...b,
+                order: i + 1,
+                role: References.role(d.mode, recordAI(p, b).kind, i),
+              }));
+            if (shot.adopt) {
+              shot.adopt = null;
+              invalidateAI(p, shot);
+            }
+          }
           detachRef(d, k);
           for (const field of ["videoRefs", "imageRefs", "paused", "pins"])
             if (d[field]) d[field] = d[field].filter((x) => x !== k);
           delete d.aliases?.[k];
         }
       }
+      const source = p.nodes.find((o) => o.id === id);
+      if (source)
+        for (const [a, b] of flowLinks(p))
+          if (a === id && p.nodes.some((x) => x.id === b))
+            cutFlow(
+              p,
+              source,
+              p.nodes.find((x) => x.id === b),
+            );
       p.edges = p.edges?.filter((pair) => !pair.includes(id));
       p.nodes = p.nodes.filter((n) => n.id !== id);
       if (p.sel === id) p.sel = null;
@@ -2127,10 +2223,15 @@ document.addEventListener("input", (e) => {
   }
   if (!k) return;
   if (k === "tier") {
-    D().model = db.models.image.find((m) => tier(m) === t.value);
+    if (imageProfile(D().model)) D().imageSize = t.value;
+    else
+      D().model = db.models.image.find(
+        (m) => !imageProfile(m) && tier(m) === t.value,
+      );
     refreshControls();
     return save();
   }
+  if (k === "model") delete D().imageSize;
   if (k === "type") setType(t.value);
   else if (k === "prompt") References.rebase(D(), t.value);
   else
@@ -2146,6 +2247,7 @@ document.addEventListener("input", (e) => {
       .slice(0, t.selectionStart)
       .match(/(?<!@)@([\p{Script=Han}a-zA-Z0-9_-]*)$/u);
     if (
+      !P().lightChat &&
       match &&
       (!match[1] ||
         !D().bindings?.some(
@@ -2213,16 +2315,23 @@ async function init() {
       }
     }
   for (const p of state.projects) {
-    if (db.cos && !["private", "blocked"].includes(p.uploadPolicy))
+    if (
+      db.cos &&
+      !["public", "unselected", "private", "blocked"].includes(p.uploadPolicy)
+    )
       p.uploadPolicy = "cosFirst";
     p.uploadPolicy ??= "unselected";
+    flowSync(p);
   }
-  state.reviewVersion = "1.5.3";
+  state.reviewVersion = "1.6.8";
   await save();
   render();
   studio.listen(async () => {
     db = await api("info");
     if (modal.open && $("#historyBody")) historyView();
+    for (const project of state.projects)
+      if (project.mode === "canvas") flowSync(project);
+    await save();
     if (canvas()) {
       const fromCard = document.activeElement?.dataset?.shot;
       const t = fromCard ? shotField(fromCard) : mountPrompt(),
@@ -2230,8 +2339,10 @@ async function init() {
         s = t?.selectionStart,
         end = t?.selectionEnd,
         scroll = $(".inspector").scrollTop,
-        restore = keepPlayers($(".inspector"));
+        restore = keepPlayers($(".inspector")),
+        restoreWorld = keepPlayers($(".world"));
       board();
+      restoreWorld();
       restore();
       $(".inspector").scrollTop = scroll;
       const restored = fromCard ? shotField(fromCard) : mountPrompt();
@@ -2245,7 +2356,13 @@ async function init() {
     }
   });
 }
+function imageProfile(model) {
+  return db?.services?.find((x) => x.id === db.active.image)?.keys.image
+    ?.profiles?.[model];
+}
 function tier(model) {
+  const pr = imageProfile(model);
+  if (pr) return pr.sizes.join("/") || "默认";
   return model === "gpt-image-2.6" || !model.startsWith("gpt-image-2.6-")
     ? "1K"
     : model.endsWith("-g")
@@ -2284,13 +2401,42 @@ function estimate(d) {
 function pixels(d) {
   if (!d.shape || d.shape === "auto") return "";
   const [x, y] = d.shape.split(":").map(Number);
-  const n = tier(d.model) === "1K" ? 1024 : 4096;
+  const pr = imageProfile(d.model);
+  if (pr && !pr.sizes.length) return "";
+  const n = pr
+    ? parseInt(d.imageSize || pr.sizes[0]) * 1024
+    : tier(d.model) === "1K"
+      ? 1024
+      : 4096;
   return [x, y]
     .map((v) => 16 * Math.round((n * v) / Math.max(x, y) / 16))
     .join("x");
 }
 function shapeControls(d) {
-  const tiers = [...new Set(db.models.image.map(tier))];
+  const pr = imageProfile(d.model);
+  if (pr) {
+    const sizes = pr.sizes;
+    if (!sizes.includes(d.imageSize)) d.imageSize = sizes[0];
+    return (
+      (sizes.length
+        ? '<select data-field="tier" aria-label="图片清晰度">' +
+          sizes
+            .map(
+              (t) =>
+                "<option " +
+                (t === d.imageSize ? "selected" : "") +
+                ">" +
+                t +
+                "</option>",
+            )
+            .join("") +
+          "</select>"
+        : "") + formatButton(d)
+    );
+  }
+  const tiers = [
+    ...new Set(db.models.image.filter((x) => !imageProfile(x)).map(tier)),
+  ];
   const shape = d.shape || "auto";
   return (
     (tiers.length
@@ -2431,7 +2577,8 @@ async function importMedia(e) {
   const files = Array.from((e.clipboardData || e.dataTransfer)?.files || []);
   if (!files.length) return;
   e.preventDefault();
-  const inLibrary = !!$(".libbar");
+  const inShelf = !!$(".shelf"),
+    inLibrary = !!$(".libbar") || inShelf;
   if ((modal.open && !inLibrary) || working) return;
 
   const p = P(),
@@ -2449,6 +2596,7 @@ async function importMedia(e) {
     }
     db = await api("info");
     checkImport(ids);
+    if (inShelf) return stageFiles(ids);
     if (inLibrary) {
       if ($(".libbar")) library(choosing, asset(ids[0])?.type, true);
       return;
@@ -2488,4 +2636,6 @@ document.addEventListener("dragover", (e) => {
 document.addEventListener("drop", importMedia);
 document.addEventListener("paste", importMedia);
 
-init().catch((e) => toast(e.message));
+window.addEventListener("DOMContentLoaded", () =>
+  init().catch((e) => toast(e.message)),
+);

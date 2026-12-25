@@ -125,7 +125,7 @@ function complete(t) {
   f.source = "generated";
   f.lastUsed = Date.now();
   put("assets", assets);
-  if (dir) {
+  if (dir && require("./storage").allowed(dir)) {
     try {
       const dest = path.join(dir, "Studio-" + t.id + "." + f.ext);
       fs.copyFileSync(filename(f), dest, fs.constants.COPYFILE_EXCL);
@@ -209,6 +209,7 @@ function add(name, ext, bytes) {
   put("assets", assets);
   return f.id;
 }
+const channels = require("./channels");
 const refs = require("./references");
 let pendingReview;
 function projectPolicy(project) {
@@ -217,6 +218,7 @@ function projectPolicy(project) {
   check(p, "项目不存在，请重新打开项目");
   if (p.uploadPolicy === "blocked") return "blocked";
   if (p.uploadPolicy === "private") return "private";
+  if (p.uploadPolicy === "public") return "public";
   if (p.uploadPolicy === "cosFirst" || cloud()) return "cosFirst";
   return p.uploadPolicy === "public" ? "public" : "unselected";
 }
@@ -267,6 +269,7 @@ function localStat(f, i, edit) {
 }
 function prepare({ project, node, d }) {
   validateTemplate(d);
+  channels.validate(d, config[d.type]?.profiles?.[d.model]);
   check(!editingService, "请等待站点设置完成");
   check(
     !sending &&
@@ -300,7 +303,19 @@ function prepare({ project, node, d }) {
   }
   const edit = d.type === "image" && list.length > 0;
   if (d.type === "image") d.imageMode = edit ? "edit" : "text";
-  const stamps = list.map((f, i) => localStat(f, i, edit));
+  const stamps = list.map((f, i) => {
+    const st = localStat(f, i, edit);
+    check(
+      !f.trash &&
+        !!f.hash &&
+        require("crypto")
+          .createHash("sha256")
+          .update(fs.readFileSync(filename(f)))
+          .digest("hex") === f.hash,
+      "第 " + (i + 1) + " 份参考文件内容已变更，请重新导入",
+    );
+    return st;
+  });
   if (edit)
     check(
       stamps.reduce((n, s) => n + s[0], 0) < 100000000,
@@ -366,7 +381,7 @@ function networkError(e) {
 }
 function reportFor(t) {
   return [
-    "AI Creative Studio 1.5.3",
+    "AI Creative Studio 1.6.8",
     t.d.type === "video" ? "视频" : "图片",
     t.status,
     "阶段 " + (t.phase || "未记录"),
@@ -389,7 +404,7 @@ async function publish(f, t, index, channel) {
     ["private", "public", "cosFirst"].includes(channel),
     "请先确认上传方式",
   );
-  check(!!cloud() === (channel !== "public"), "上传配置已变更，请重新确认");
+  check(channel === "public" || !!cloud(), "上传配置已变更，请重新确认");
   const allowedSites = channel === "private" ? [] : enabled();
 
   check(fs.existsSync(filename(f)), "本地素材缺失，请重新导入");
@@ -495,7 +510,12 @@ async function run(t) {
       !t.providerBase || t.providerBase === provider.base,
       "原站地址已变更，已停止查询",
     );
-    if (!t.remote) {
+    check(
+      !t.account ||
+        services.find(provider.id).keys[d.type].account === t.account,
+      "请切回原提交账户",
+    );
+    if (!t.remote || d.type === "image") {
       const files = d.refs.map(getAsset);
       const edit = d.type === "image" && d.imageMode === "edit";
       const stamps = files.map((f, i) => localStat(f, i, edit));
@@ -520,7 +540,8 @@ async function run(t) {
         files,
         services.find(provider.id).keys[d.type].models,
       );
-      if (edit) {
+      const adapted = t.profile && t.profile.protocol !== "openai";
+      if (edit && !adapted) {
         let total = 0;
         for (const f of files) {
           const size = fs.statSync(filename(f)).size;
@@ -537,18 +558,29 @@ async function run(t) {
           provider.base,
         );
       }
-      phase("submit", "生成提交");
-      update(t, "正在提交");
-      const r = await api.request(
-        k,
-        edit
-          ? "/images/edits"
-          : d.type === "image"
-            ? "/images/generations"
-            : "/videos",
-        body,
-        provider.base,
-      );
+      const inputs =
+        adapted && !t.remote
+          ? files.map((f) => ({
+              ext: f.ext,
+              data: fs.readFileSync(filename(f)),
+            }))
+          : [];
+      if (!t.remote) {
+        phase("submit", "生成提交");
+        update(t, "正在提交");
+      }
+      const r = adapted
+        ? await channels.image(t, k, provider.base, body, inputs, update, phase)
+        : await api.request(
+            k,
+            edit
+              ? "/images/edits"
+              : d.type === "image"
+                ? "/images/generations"
+                : "/videos",
+            body,
+            provider.base,
+          );
       if (d.type === "image") {
         phase("save", "图片保存");
         check(
@@ -668,6 +700,33 @@ const titleColors = (light) => ({
   height: 62,
 });
 const ops = {
+  libraryThumbnail: async (id) => {
+    const f = getAsset(id);
+    check(
+      f && !f.trash && !f.missing && ["image", "video"].includes(f.type),
+      "预览不可用",
+    );
+    try {
+      const img =
+        f.type === "video"
+          ? await nativeImage.createThumbnailFromPath(filename(f), {
+              width: 640,
+              height: 640,
+            })
+          : nativeImage.createFromPath(filename(f));
+      const { width, height } = img.getSize();
+      check(width && height, "无法读取预览");
+      return (
+        Math.max(width, height) > 640
+          ? img.resize(width >= height ? { width: 640 } : { height: 640 })
+          : img
+      )
+        .toJPEG(78)
+        .toString("base64");
+    } catch {
+      throw Error("当前系统无法生成此文件的缩略图");
+    }
+  },
   theme: (light) => {
     require("electron").nativeTheme.themeSource = light ? "light" : "dark";
     win.setTitleBarOverlay(titleColors(light));
@@ -866,7 +925,8 @@ const ops = {
       const r = await dialog.showOpenDialog(win, {
         properties: ["openDirectory", "createDirectory"],
       });
-      if (!r.canceled) dirs[kind] = r.filePaths[0];
+      if (!r.canceled)
+        dirs[kind] = require("./storage").checkDir(r.filePaths[0]);
     }
     put("dirs", dirs);
     return info();
@@ -891,7 +951,7 @@ const ops = {
       "请先配置腾讯云 COS",
     );
     check(policy !== "unselected", "请先在项目栏选择上传方式");
-    if (cloud()) {
+    if (cloud() && policy !== "public") {
       if (
         (
           await studioMessage(win, {
@@ -1024,7 +1084,9 @@ const ops = {
     const f = getAsset(k),
       r = await dialog.showSaveDialog(win, {
         defaultPath: path.join(
-          get("dirs", {})[f.type] || app.getPath("downloads"),
+          require("./storage").allowed(get("dirs", {})[f.type])
+            ? get("dirs", {})[f.type]
+            : app.getPath("downloads"),
           "Studio-" + f.id.slice(0, 8) + "." + f.ext,
         ),
         filters: [{ name: f.type, extensions: [f.ext] }],
@@ -1070,6 +1132,23 @@ const ops = {
       };
     }
   },
+  verifyAsset: ({ file, hash }) => {
+    const f = getAsset(file);
+    check(
+      f &&
+        !f.trash &&
+        !f.missing &&
+        hash &&
+        hash === f.hash &&
+        require("crypto")
+          .createHash("sha256")
+          .update(fs.readFileSync(filename(f)))
+          .digest("hex") === hash,
+      "素材缺失或已变化，请重新导入并核对",
+    );
+    return true;
+  },
+  preflight: (args) => prepare(args).review,
   preview: (args) => {
     pendingReview = null;
     try {
@@ -1085,7 +1164,15 @@ const ops = {
     check(t, "找不到任务");
     require("electron").clipboard.writeText(reportFor(t));
   },
-  create: async ({ d, project, node, confirmed, ticket }) => {
+  create: async ({
+    d,
+    project,
+    node,
+    confirmed,
+    ticket,
+    operation,
+    approval,
+  }) => {
     const previous = pendingReview;
     pendingReview = null;
     check(
@@ -1094,6 +1181,8 @@ const ops = {
     );
     const { review, stamp, count, stamps } = prepare({ d, project, node });
     check(stamp === previous.stamp, "参考、费用或上传配置已更改，请重新确认");
+    if (operation)
+      check(!tasks.some((t) => t.operation === operation), "该审批已经提交");
     sending = true;
     try {
       const t = {
@@ -1102,6 +1191,10 @@ const ops = {
         node,
         d,
         created: Date.now(),
+        operation,
+        approval,
+        account: config[d.type].account,
+        profile: config[d.type].profiles?.[d.model],
         channel: review.route.kind,
         providerId: review.service.id,
         providerBase: review.service.base,
@@ -1151,7 +1244,7 @@ const ops = {
     check(
       t?.remote &&
         ["下载中断", "待查询"].includes(t.status) &&
-        services.find(t.providerId || "original")?.keys.video &&
+        services.find(t.providerId || "original")?.keys[t.d.type] &&
         !editingService,
       "请检查视频设置或任务状态",
     );
@@ -1169,7 +1262,18 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
-if (!app.requestSingleInstanceLock()) app.quit();
+let readyStorage = true;
+try {
+  require("./storage").setup(app);
+} catch (e) {
+  readyStorage = false;
+  dialog.showErrorBox(
+    "AI Creative Studio工作目录不可用",
+    "请将程序完整解压到 D、E 等非系统盘的可写 NTFS 文件夹。不会回退到 C 盘。\n" +
+      e.message,
+  );
+}
+if (!readyStorage || !app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(() => {
     setInterval(() => {
@@ -1191,13 +1295,18 @@ else
     db.exec(
       "PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS store(name TEXT PRIMARY KEY,data TEXT)",
     );
-    // One-time, credential-free rollback copy before the first 1.5.3 write.
+    require("./storage").snapshotBeforeUpgrade(
+      db,
+      app.getPath("userData"),
+      get("ui", null),
+    );
+    // One-time, credential-free rollback copy before the first 1.6.8 write.
     const oldUI = get("ui", null);
     const backup = path.join(
       app.getPath("userData"),
-      "backup-before-1.5.3.json",
+      "backup-before-1.6.8.json",
     );
-    if (oldUI && oldUI.reviewVersion !== "1.5.3" && !fs.existsSync(backup)) {
+    if (oldUI && oldUI.reviewVersion !== "1.6.8" && !fs.existsSync(backup)) {
       const copy = {
         ui: oldUI,
         assets: get("assets", []),
@@ -1287,6 +1396,7 @@ else
       cb(false),
     );
     app.on("second-instance", () => {
+      win.show();
       win.restore();
       win.focus();
     });
@@ -1300,10 +1410,23 @@ else
       else if (["准备素材", "准备提交", "正在提交"].includes(t.status))
         update(t, "待核对", "上次操作中断，请先核对账单，不会自动重发");
       if (["排队中", "生成中", "下载中"].includes(t.status) && t.remote) {
-        if (services.find(t.providerId || "original")?.keys.video) run(t);
+        if (services.find(t.providerId || "original")?.keys[t.d.type]) run(t);
         else update(t, "待查询");
       }
     }
+    require("./bridge")(
+      win,
+      ops,
+      get("agentEnabled", false),
+      get("aiFolder", ""),
+      (v) => put("aiFolder", v),
+    );
+    const connection = ops.connection;
+    ops.connection = async (a) => {
+      const res = await connection(a);
+      put("agentEnabled", res.running);
+      return res;
+    };
     win.loadFile(path.join(__dirname, "index.html"));
   });
 app.on("window-all-closed", () => app.quit());

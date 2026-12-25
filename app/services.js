@@ -45,6 +45,9 @@ function services(stored, legacy, vault, persist, inUse) {
           k,
           {
             models: v.models,
+            directory: v.directory || v.models,
+            profiles: v.profiles || {},
+            offline: !!v.offline,
             verified: v.verified,
             custom: v.custom || [],
             label: v.label,
@@ -81,6 +84,8 @@ function services(stored, legacy, vault, persist, inUse) {
     label,
     value = "",
     custom,
+    profile,
+    offline = false,
   }) {
     const next = structuredClone(state);
     const row = next.list.find(
@@ -120,7 +125,22 @@ function services(stored, legacy, vault, persist, inUse) {
           if (next.active[k] === site) delete next.active[k];
       } else {
         check(kinds.includes(kind), "请选择图片或视频");
-        if (action === "activate") {
+        if (action === "profile") {
+          const a = row.keys[kind];
+          check(a && !inUse(row.id, kind), "先保存密钥并等待当前任务完成");
+          const settings = require("./channels").profile(profile);
+          check(
+            (kind === "video") === (settings.protocol === "seedance"),
+            "协议类型不符",
+          );
+          a.profiles ??= {};
+          a.profiles[profile.id] = settings;
+          a.models = a.models.filter((x) => x !== profile.id);
+          if (settings.confirmed) {
+            if (profile.first) a.models.unshift(profile.id);
+            else a.models.push(profile.id);
+          }
+        } else if (action === "activate") {
           check(row.keys[kind], "请先验证该类密钥");
           next.active[kind] = row.id;
         } else if (action === "swap" || action === "forget") {
@@ -163,7 +183,9 @@ function services(stored, legacy, vault, persist, inUse) {
               ids.every((m) => /^[a-zA-Z0-9][a-zA-Z0-9.\/_:-]{0,119}$/.test(m)),
             "请填写有效的模型 ID，多个 ID 用逗号分隔",
           );
-          const reply = await api.request(k, "/models", undefined, row.base);
+          const reply = offline
+            ? { data: [] }
+            : await api.request(k, "/models", undefined, row.base);
           check(Array.isArray(reply?.data), "未收到模型列表，请检查兼容性");
           const allowed = new Set(
             reply.data.map((x) => (typeof x === "string" ? x : x?.id)),
@@ -172,13 +194,18 @@ function services(stored, legacy, vault, persist, inUse) {
             ids.every((x) => allowed.has(x)),
             "自定义模型不在该密钥的模型列表内，请核对 ID",
           );
+          const profiles =
+            raw && row.keys[kind] && key(kind, row.id) !== k
+              ? {}
+              : row.keys[kind]?.profiles || {};
           const models = [...new Set([...api.models[kind], ...ids])].filter(
             (x) => allowed.has(x),
           );
-          check(
-            models.length,
-            "未匹配到内置模型，可展开下方选项填写同协议的模型 ID",
-          );
+          for (const [id, p] of Object.entries(profiles)) {
+            const i = models.indexOf(id);
+            if (i >= 0 && !p.confirmed) models.splice(i, 1);
+            if (i < 0 && p.confirmed) models.push(id);
+          }
           const prev = row.keys[kind],
             backups = prev?.backups || [];
           const fresh = raw && prev && key(kind, row.id) !== k;
@@ -195,6 +222,7 @@ function services(stored, legacy, vault, persist, inUse) {
           }
           row.keys[kind] = {
             backups,
+            account: fresh || !prev?.account ? randomUUID() : prev.account,
             label:
               fresh || !prev
                 ? String(
@@ -202,8 +230,13 @@ function services(stored, legacy, vault, persist, inUse) {
                   ).slice(0, 24)
                 : prev.label,
             models,
+            profiles,
+            directory: [...allowed].filter(
+              (x) => typeof x === "string" && x.length <= 180,
+            ),
+            offline,
             custom: ids,
-            verified: Date.now(),
+            verified: offline ? null : Date.now(),
             secret: vault.encryptString(k).toString("base64"),
           };
           if (!next.list.find((x) => x.id === next.active[kind])?.keys[kind])

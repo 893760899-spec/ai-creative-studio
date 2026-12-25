@@ -1,0 +1,227 @@
+.shelf,
+.sForm,
+.sMain,
+.sCats,
+.sTile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.shelf {
+  height: min(70vh, 690px);
+  --sline: var(--border-strong, #e7e7f3);
+}
+.shelf select,
+.sForm select {
+  max-width: 48%;
+  min-height: 34px;
+}
+.sBody {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 20px;
+  flex: 1;
+  min-height: 0;
+  border-block: 1px solid var(--sline);
+  padding-block: 16px;
+}
+.sCats {
+  overflow: auto;
+  gap: 5px;
+  border-right: 1px solid var(--sline);
+  padding-right: 12px;
+}
+.sCats button {
+  justify-content: start;
+  min-height: 36px;
+}
+#sQuery {
+  flex: 1;
+  min-width: 80px;
+}
+#sGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+  overflow: auto;
+  align-content: start;
+  gap: 12px;
+  padding: 2px;
+}
+.sTile {
+  gap: 6px;
+  padding: 9px;
+  border-radius: 15px;
+  border: 1px solid var(--sline);
+}
+.sTile.sOn {
+  border-color: #8874fa;
+  background: #8874fa12;
+}
+.sTile .row {
+  gap: 3px;
+}
+.sTile strong {
+  font-size: 13px;
+}
+.sTile small {
+  font-size: 11px;
+}
+.sPic {
+  position: relative;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1.23;
+  overflow: hidden;
+  padding: 0;
+  background: #88889d12;
+  border: 0;
+  border-radius: 9px;
+}
+.sPic :is(img, video),
+.sView :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.sPic b {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  background: #7555eb;
+  color: white;
+  border-radius: 50%;
+  width: 22px;
+  line-height: 22px;
+}
+.sView {
+  height: clamp(90px, 23vh, 220px);
+  background: #88889d0c;
+  text-align: center;
+  border-radius: 12px;
+}
+.sForm fieldset {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: none;
+  gap: 12px;
+  padding: 0;
+}
+.sForm fieldset label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
+}
+.sForm fieldset :is(select, input) {
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+}
+.sList {
+  max-height: 53vh;
+  overflow: auto;
+}
+.sList label {
+  padding: 7px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.sList label:hover {
+  background: #8976ee12;
+}
+.sList input {
+  width: 16px;
+}
+.originTabs {
+  overflow: auto;
+}
+.originTabs button {
+  flex-shrink: 0;
+}
+#modal:has(.shelf) {
+  width: min(1080px, 94vw);
+}
+#modal .sTile {
+  align-self: start;
+  gap: 5px;
+}
+#modal .sTile > .clip {
+  flex: none;
+  display: block;
+  line-height: 20px;
+  margin: 0 0 4px;
+}
+#modal .sTile strong {
+  flex: auto;
+}
+#modal .sTile strong + .space {
+  display: none;
+}
+#modal .sPic {
+  height: auto;
+  max-height: none;
+  min-height: 118px;
+}
+#modal .sPic :is(video, img) {
+  max-height: none;
+  object-fit: contain;
+}
+#modal .sTile .row {
+  margin: 0;
+}
+#modal .sTile .mini {
+  font-size: 11px;
+}
+#modal .sTile .sLocked {
+  color: #159977;
+}
+#modal .sTile .sMissing {
+  color: #bf7722;
+}
+#modal .sCats button {
+  justify-content: flex-start;
+}
+#modal .sCats hr {
+  margin: 6px;
+  width: 90%;
+}
+#modal .sForm label input {
+  box-sizing: border-box;
+}
+#modal .sForm fieldset select {
+  max-width: 100%;
+}
+#modal .sForm .sList input {
+  width: 16px;
+  flex: none;
+}
+#modal .sForm .sList label {
+  display: flex;
+}
+#modal .sForm .sList .aiThumb {
+  display: block;
+  flex: none;
+}
+.aiBox .aiLocation {
+  display: grid;
+  gap: 9px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #88869f0d;
+  border: 1px solid var(--border-subtle, #eae9f6);
+}
+.aiLocation code,
+.aiLocation small {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.aiLocation code {
+  user-select: text;
+}
+.aiLocation button {
+  flex-shrink: 0;
+}

@@ -3,7 +3,7 @@ const { build, Platform } = require("electron-builder"),
   path = require("path"),
   R = require("resedit");
 build({
-  targets: Platform.WINDOWS.createTarget(["nsis"]),
+  targets: Platform.WINDOWS.createTarget(["dir"]),
   config: {
     appId: "studio.ai.creative",
     electronVersion: "43.8.9",
@@ -12,12 +12,12 @@ build({
     npmRebuild: false,
     files: ["app/**/*", "package.json"],
     asar: true,
-    directories: { output: "release153" },
+    directories: { output: "release168" },
     win: {
       icon: "app/icon.ico",
       signAndEditExecutable: false,
       executableName: "AICreativeStudio",
-      artifactName: "AICreativeStudio-Setup-1.5.3.exe",
+      artifactName: "AICreativeStudio-Setup-1.6.8.exe",
     },
     nsis: {
       oneClick: false,
@@ -58,8 +58,8 @@ build({
             InternalName: "AICreativeStudio",
           },
         );
-        v.setFileVersion(1, 5, 3, 0);
-        v.setProductVersion(1, 5, 3, 0);
+        v.setFileVersion(1, 6, 8, 0);
+        v.setProductVersion(1, 6, 8, 0);
         v.outputToResourceEntries(r.entries);
       }
       r.outputResource(pe);

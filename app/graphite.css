@@ -775,3 +775,58 @@ body.night #nav .search input:focus-visible {
 body.night .world .node .shotVisual .shotName:focus-visible {
   outline-color: var(--focus-ring);
 }
+.aiBox {
+  display: grid;
+  gap: 13px;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 1.6;
+}
+.aiBox small {
+  overflow-wrap: anywhere;
+}
+.aiBox :is(input, select):not([type="checkbox"]) {
+  border-radius: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid var(--edge);
+}
+.aiBox input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
+.aiThumb,
+.aiThumb :is(img, video) {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 7px;
+  padding: 0;
+}
+.aiLine {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 0 15px;
+}
+.aiLine button {
+  padding-inline: 5px;
+}
+#foundAI {
+  overflow: auto;
+  height: 195px;
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 6px;
+}
+#foundAI button {
+  justify-content: flex-start;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body .credential input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+}

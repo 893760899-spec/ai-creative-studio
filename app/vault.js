@@ -389,6 +389,7 @@ function mergeState(current, incoming) {
     }
   }
   for (const p of copy.ui.projects) {
+    p.agent=false;delete p.plan;
     if (!fresh) p.name += " · 恢复";
     if (!["blocked", "private", "cosFirst"].includes(p.uploadPolicy))
       p.uploadPolicy = "unselected";

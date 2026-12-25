@@ -92,7 +92,7 @@ async function attempt(
       body: Buffer.from(await request.arrayBuffer()),
       headers: {
         "Content-Type": request.headers.get("content-type"),
-        "User-Agent": "AICreativeStudio/1.5.3",
+        "User-Agent": "AICreativeStudio/1.6.8",
       },
     });
     change("解析直链");

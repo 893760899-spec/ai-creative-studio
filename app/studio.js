@@ -16,6 +16,7 @@ function shotField(id) {
 function canvasTools() {
   return (
     '<div class="canvasActions">' +
+    btn("ai", "AI 连接", "plug", "plain") +
     btn("pick", "本地导入", "image-plus", "plain") +
     btn("choose", "素材库", "folder-open", "plain") +
     btn("shot", "新增分镜", "plus", "purple") +
@@ -26,17 +27,22 @@ function canvasTools() {
 function mediaWidth(n) {
   const normal = n.asset ? 240 : 306;
   return Number.isFinite(n.mediaWidth)
-    ? Math.max(184, Math.min(1200, n.mediaWidth))
+    ? Math.max(n.asset ? 70 : 184, Math.min(1200, n.mediaWidth))
     : normal;
 }
 function cardWidth(n) {
   return n.asset ? mediaWidth(n) : n.note ? 292 : Math.max(454, mediaWidth(n));
 }
-function addNode(k, d) {
+function addNode(k, d, anchor) {
   const p = P(),
     n = { id: uid(), x: k ? 0 : 360, y: 0 };
-  if (k) n.asset = k;
-  else {
+  if (k) {
+    n.asset = k;
+    if (anchor) {
+      n.x = anchor.x - cardWidth(n) - 140;
+      n.y = anchor.y;
+    }
+  } else {
     n.order = ++p.serial;
     n.d = d || draft();
   }
@@ -105,33 +111,9 @@ function fit(remember = true) {
   if (remember) save();
 }
 function tidy() {
-  const p = P(),
-    boxes = canvasMetrics(),
-    refs = p.nodes.filter((n) => n.asset),
-    shots = p.nodes.filter((n) => n.d).sort((a, b) => a.order - b.order);
+  const p = P();
   p.preLayout = p.nodes.map((n) => [n.id, n.x, n.y]);
-  for (const [arr, off] of [
-    [refs, 0],
-    [shots, refs.length ? Math.max(...refs.map(cardWidth)) + 100 : 0],
-  ]) {
-    const width = Math.max(0, ...arr.map(cardWidth)) + 70,
-      rows = Math.max(1, Math.ceil(Math.sqrt(arr.length)));
-    const count = Math.min(rows, Math.round(Math.sqrt(arr.length / 1.75)));
-    const heights = Array(count).fill(0);
-    for (const n of arr) {
-      const column = heights.indexOf(Math.min(...heights));
-      n.x = off + (arr === refs ? -column : column) * width;
-      n.y = heights[column];
-      heights[column] += boxes.get(n.id).h + 36;
-    }
-  }
-  const bottom = (arr) =>
-    Math.max(...arr.map((n) => n.y + boxes.get(n.id).h), 0);
-  const full = Math.max(bottom(shots), bottom(refs));
-  for (const arr of [refs, shots]) {
-    const offset = (full - bottom(arr)) / 2;
-    for (const n of arr) n.y += offset;
-  }
+  layoutAI(p);
   board();
   fit();
 }
@@ -140,7 +122,8 @@ function wires() {
   if (!svg) return;
   const p = P(),
     nodes = p.nodes,
-    lines = [];
+    lines = [],
+    seen = new Set();
   const visuals = new Map(
     many(".world .node").map((node) => [
       node.dataset.node,
@@ -148,7 +131,8 @@ function wires() {
     ]),
   );
   function line(from, to, manual) {
-    if (!from || !to || from === to) return;
+    if (!from || !to || from === to || seen.has(from.id + to.id)) return;
+    seen.add(from.id + to.id);
     const visual = (n) => {
       const el = visuals.get(n.id);
       return el
@@ -170,31 +154,59 @@ function wires() {
         box.offsetTop + port.offsetTop,
       ];
     };
-    const forward = a.x + a.w / 2 <= b.x + b.w / 2 ? 1 : -1;
-    const stacked =
-      Math.abs(a.x + a.w / 2 - b.x - b.w / 2) < (a.w + b.w) / 2 + 46;
-    const [x1, y1] = side(visuals.get(from.id), stacked ? 1 : forward);
-    const [x2, y2] = side(visuals.get(to.id), stacked ? 1 : -forward);
+    const [x1, y1] = side(visuals.get(from.id), 1),
+      [x2, y2] = side(visuals.get(to.id), -1);
     const x = from.x + x1,
       y = from.y + y1,
       r = to.x + x2,
       s = to.y + y2;
-    const cx = stacked
-      ? Math.max(from.x + cardWidth(from), to.x + cardWidth(to)) + 94
-      : (x + r) / 2;
-    const mid = [cx, y, cx, s];
-    const center = (x + 6 * cx + r) / 8;
+    const delta = Math.max(58, Math.abs(r - x) * 0.4),
+      mid = [x + delta, y, r - delta, s],
+      center = (x + r) / 2;
     lines.push(
       `<g data-edge="${from.id}|${to.id}" class="${manual ? "manual" : "reference"} ${[from.id, to.id].includes(p.sel) ? "lit" : ""}"><path class="wireHit" d="M${x},${y} C${mid.join(" ")} ${r},${s}" fill="none"/><path class="wireInk" d="M${x},${y} C${mid.join(" ")} ${r},${s}" fill="none"/><circle cx="${x}" cy="${y}" r="4"/><circle cx="${r}" cy="${s}" r="4"/><g class="snip" transform="translate(${center},${(y + s) / 2})"><title>${manual ? "删除自定义连线" : "断开参考引用"}</title><circle r="11"/><path d="M-3 -3L3 3M3 -3L-3 3"/></g></g>`,
     );
   }
-  for (const n of nodes)
-    for (const k of n.d?.refs || [])
+  for (const n of nodes) {
+    const keys = foldedImages(n);
+    if (keys.length) {
+      const el = visuals.get(n.id),
+        port = el?.querySelector(".left");
+      if (port) {
+        const x = n.x + el.offsetLeft + port.offsetLeft + port.offsetWidth / 2,
+          y = n.y + el.offsetTop + port.offsetTop;
+        lines.push(
+          '<path class="wireInk" fill="none" d="M' +
+            (n.x - 44) +
+            " " +
+            (n.y + 108) +
+            " C" +
+            n.x +
+            " " +
+            (n.y + 108) +
+            " " +
+            (x - 44) +
+            " " +
+            y +
+            " " +
+            x +
+            " " +
+            y +
+            '"/>',
+        );
+      }
+    }
+    for (const k of n.d?.refs || []) {
+      if (keys.includes(k) || n.feed?.includes(k)) continue;
       line(
-        nodes.find((o) => o !== n && result(o) === k),
+        nearby(nodes, n, k) ||
+          nodes.find((o) => o !== n && o.d && result(o) === k),
         n,
         false,
       );
+    }
+    if (n.dep) line(findShot(p, n.dep.shot_id), n, true);
+  }
   for (const [a, b] of p.edges || [])
     line(
       nodes.find((n) => n.id === a),
@@ -315,34 +327,19 @@ function drawCard(n) {
     last = list(n).at(-1),
     isAsset = !!n.asset;
   const label = isAsset ? "参考" + (names[f?.type] || "素材") : shotTitle(n);
-  const preview =
-    !isAsset && !f && !n.note
-      ? n.d.refs
-          .map((id) => asset(id))
-          .find((x) => x && x.type !== "audio" && !x.missing)
-      : null;
-  const visual = f || preview;
-  const medium = (f?.type || n.d?.type) === "image" ? "image" : "video";
-  const art = visual
-    ? canvasMedia(visual) +
-      (preview
-        ? btn(
-            "nodeAdd",
-            "参考预览" + (n.d.refs.length > 1 ? " · " + n.d.refs.length : ""),
-            "layers",
-            "previewMark",
-            n.id,
-            "管理参考素材",
-          )
-        : "")
-    : isAsset
-      ? ico("file-question")
-      : ico(medium);
-  const ratio = n.d && (medium === "video" ? n.d.ratio : n.d.shape);
-  const dimensions = visual?.width
-    ? visual.width + "/" + visual.height
-    : !visual && /^\d+:\d+$/.test(ratio)
-      ? ratio.replace(":", "/")
+  const visual = f,
+    medium = (isAsset ? f?.type : n.d?.type) === "image" ? "image" : "video";
+  const art =
+    flowBusy(last) && !isAsset
+      ? flowStatus(last)
+      : visual
+        ? canvasMedia(visual).replace("<video muted", "<video controls muted")
+        : ico(isAsset ? "file-question" : medium);
+  const ratio = n.d && (n.d.type === "video" ? n.d.ratio : n.d.shape);
+  const dimensions = /^\d+:\d+$/.test(ratio)
+    ? ratio.replace(":", "/")
+    : visual?.width
+      ? visual.width + "/" + visual.height
       : "";
   const running = last && last !== view && last.status !== "已完成";
   const info = isAsset
@@ -351,8 +348,8 @@ function drawCard(n) {
       ? last.status
       : (view ? version(n, view) + " · " : "") + summary(n.d);
   return `<div class="node ${n.d && !n.note ? "deckNode" : ""} ${deckOpen(n) ? "" : "deckClosed"} ${n.note ? "textNote" : ""} ${isAsset ? "assetNode" : "shotNode"} ${P().sel === n.id ? "selected" : ""}" data-node="${n.id}" style="left:${n.x}px;top:${n.y}px;width:${cardWidth(n)}px;--mediaWidth:${mediaWidth(n)}px">
- <div class="shotVisual"><button class="jack left" title="连接节点">+</button><button class="jack right" title="连接节点">+</button><div class="row nodeTop">${!isAsset && !n.note ? `<button type="button" class="tag shotName" data-act="selectShot" data-id="${n.id}" title="${esc(label)} · 双击改名">${ico(medium)}<span class="clip">${esc(label)}</span></button>` : `<span class="tag">${ico(isAsset ? (f?.type === "image" ? "image" : f?.type === "video" ? "film" : "music") : n.note ? "type" : medium)}${esc(label)}</span>`}${running ? `<small class="clip">${esc(last.status)}</small>` : view ? `<small>${esc(version(n, view))}</small>` : ""}${gap}
- ${visual ? sq("preview", "expand", visual.id, "放大预览") : ""}${n.d && !n.note ? sq("foldDeck", "chevron-down", n.id, deckOpen(n) ? "隐藏编辑器" : "展开编辑器") : ""}${isAsset ? "" : sq("nodeAdd", "plus", n.id, "添加参考素材")}${sq("drop", "trash-2", n.id, "从画布移除")}</div>
+ <div class="shotVisual"><button class="jack left" title="添加上游参考 · 输入">+</button><button class="jack right" title="延续到下一镜头 · 输出">+</button><div class="row nodeTop">${!isAsset && !n.note ? `<button type="button" class="tag shotName" data-act="selectShot" data-id="${n.id}" title="${esc(label)} · 双击改名">${ico(medium)}<span class="clip">${esc(label)}</span></button>` : `<span class="tag">${ico(isAsset ? (f?.type === "image" ? "image" : f?.type === "video" ? "film" : "music") : n.note ? "type" : medium)}${esc(label)}</span>`}${running ? `<small class="clip">${esc(last.status)}</small>` : view ? `<small>${esc(version(n, view))}</small>` : ""}${gap}
+ ${refImages(n).length >= 6 ? sq("bundle", "layers", n.id, n.foldRefs ? "展开参考图" : "折叠参考图") : ""}${visual ? sq("preview", "expand", visual.id, "放大预览") : ""}${n.d && !n.note ? sq("foldDeck", "chevron-down", n.id, deckOpen(n) ? "隐藏编辑器" : "展开编辑器") : ""}${isAsset ? "" : sq("nodeAdd", "plus", n.id, "添加参考素材")}${sq("drop", "trash-2", n.id, "从画布移除")}</div>
  <div class="picture ${visual ? "fullBleed" : "newShot"}" style="${dimensions ? "aspect-ratio:" + dimensions : ""}">${art}</div>${n.note ? "" : ["nw", "ne", "sw", "se"].map((c) => `<button class="corner ${c}" data-corner="${c}" tabindex="-1" aria-label="拖动缩放" title="拖动缩放 · 双击恢复默认大小"></button>`).join("")}</div>
  ${!isAsset && !n.note ? shotDeck(n, label, info) : ""}
  <div class="nodeBottom"><div class="row nodeCaption"><span class="clip" title="${esc(isAsset ? f?.name : info)}">${esc(isAsset ? f?.name : info)}</span>${gap}${isAsset ? "<small>" + info + "</small>" : sq("editShot", "pencil-line", n.id, "编辑提示词")}</div>
@@ -397,8 +394,8 @@ function board() {
     world = $(".world");
   if (!world) return;
   resizeCards?.disconnect();
-  world.innerHTML =
-    '<svg class="wires"></svg>' + p.nodes.map(drawCard).join("");
+  flowSync(p);
+  world.innerHTML = '<svg class="wires"></svg>' + flowDisplay(p);
   if (p.sel !== openDeckId) openDeckId = null;
   showDeck(openDeckId);
   const plane = $(".plane");
@@ -421,13 +418,18 @@ function board() {
   wires();
   inspect();
   foldPanel();
+  requestAnimationFrame(paintFlow);
   resizeCards = new ResizeObserver(() => {
     if (canvas() && world.isConnected) wires();
   });
   for (const el of many(".node", world)) resizeCards.observe(el);
   for (const el of many(".fullBleed video", world))
     el.onloadedmetadata = () => {
-      if (el.videoWidth && el.isConnected) {
+      if (
+        el.videoWidth &&
+        el.isConnected &&
+        !el.parentElement.style.aspectRatio
+      ) {
         el.parentElement.style.aspectRatio =
           el.videoWidth + "/" + el.videoHeight;
         wires();
@@ -617,7 +619,8 @@ function selectMenu(field, label, items, value) {
 function library(select = false, filter, keep = false) {
   if (!keep) {
     basket = [];
-    libFilters = { source: "local" };
+    libFilters =
+      canvas() && P().agent ? { project: P().id } : { source: "local" };
     indexCache = null;
   }
   choosing = select;
@@ -787,7 +790,8 @@ function suggest(query = "", subset = null) {
   if (!box || !d) return;
   delete box.dataset.issue;
   box.dataset.fromShot = document.activeElement?.dataset?.shot || "";
-  const held = new Set(d.refs);
+  const held = new Set(d.refs),
+    projectMap = canvas() ? shelfIndex(P()) : null;
   const items = [
     ...d.refs.map((k) => idx.byId.get(k)),
     ...idx.rows.filter((x) => !held.has(x.f.id)),
@@ -795,9 +799,19 @@ function suggest(query = "", subset = null) {
     (x) =>
       x &&
       !x.f.trash &&
+      (!canvas() || projectMap.has(x.f.id) || held.has(x.f.id)) &&
       (!subset || subset.includes(x.f.id)) &&
       (d.type === "video" || x.f.type === "image") &&
-      (x.terms.includes(q) || Catalog.norm(d.aliases?.[x.f.id]).includes(q)),
+      (x.terms.includes(q) ||
+        (canvas() &&
+          projectMap
+            .get(x.f.id)
+            ?.some((r) =>
+              Catalog.norm(
+                [r.role_name, r.tags, r.version_id].join(" "),
+              ).includes(q),
+            )) ||
+        Catalog.norm(d.aliases?.[x.f.id]).includes(q)),
   );
   if (canvas() && state.folded && selected()?.d && !selected().note) {
     const n = selected();
@@ -807,7 +821,7 @@ function suggest(query = "", subset = null) {
     box.dataset.fromShot = n.id;
   }
   mountSuggestions(box, box.dataset.fromShot);
-  suggestionGroups(box, items, held, d);
+  suggestionGroups(box, items, held, d, projectMap);
   drawIcons(box);
 }
 
@@ -1078,6 +1092,7 @@ const actions150 = {
         label: $("#" + kind + "Label").value.trim(),
         kind,
         value: $("#" + kind + "Key").value,
+        offline: $("#" + kind + "Offline").checked,
         custom: $("#" + kind + "Models").value,
       },
       el,
@@ -1317,22 +1332,16 @@ document.addEventListener("dblclick", (e) => {
   act("apply");
 });
 async function joinCards(a, b) {
-  if (!a || !b || a === b) return;
-  const p = P(),
-    key = result(a);
-  if (key && b.d && !b.d.refs.includes(key)) {
+  try {
+    const p = P();
+    linkFlow(p, a, b);
     p.sel = b.id;
-    addRefs([key]);
-    return;
+    board();
+    icons();
+    await save();
+  } catch (e) {
+    toast(e.message);
   }
-  if (key && b.d?.refs.includes(key)) return;
-  const pair = [a.id, b.id];
-  p.edges ??= [];
-  if (!p.edges.some((e) => e.includes(a.id) && e.includes(b.id)))
-    p.edges.push(pair);
-  board();
-  icons();
-  save();
 }
 document.addEventListener(
   "pointerdown",
@@ -1350,12 +1359,9 @@ document.addEventListener(
       if (!a || !b) return;
       const ref = !edge.classList.contains("manual");
       if (!ref) {
-        p.edges = p.edges.filter(
-          (pair) => pair.join("|") !== edge.dataset.edge,
-        );
-        wires();
+        cutFlow(p, a, b);
+        board();
         save();
-        toast("已删除自定义连线");
         return;
       }
       askStudio(
@@ -1365,7 +1371,7 @@ document.addEventListener(
       ).then((ok) => {
         if (!ok || p !== P()) return;
         const k = result(a);
-        detachRef(b.d, k);
+        cutFlow(p, a, b);
         if (b.d.product?.main === k) delete b.d.product;
         for (const field of ["pins", "paused", "videoRefs", "imageRefs"])
           if (b.d[field]) b.d[field] = b.d[field].filter((x) => x !== k);
@@ -1417,7 +1423,9 @@ document.addEventListener(
         document.elementFromPoint(t.clientX, t.clientY)?.closest(".node")
           ?.dataset.node,
       );
-      if (dest && dest !== a) return joinCards(a, dest);
+      const left = port.classList.contains("left");
+      if (dest && dest !== a)
+        return left ? joinCards(dest, a) : joinCards(a, dest);
       const pop = document.createElement("div");
       pop.className = "nodePop";
       pop.popover = "auto";
@@ -1432,37 +1440,46 @@ document.addEventListener(
         ["ref", "参考素材", "folder-open"],
         ["link", "连接已有节点", "link"],
       ]) {
+        if (!left && kind === "ref") continue;
         const item = document.createElement("button");
         item.innerHTML = ico(icon) + label;
         item.onclick = () => {
           pop.hidePopover();
           p.sel = a.id;
-          if (kind === "link") return act("connect", a.id);
+          if (kind === "link")
+            return act("connect", (left ? "left|" : "") + a.id);
           if (kind === "ref") {
             if (a.asset) {
               p.sel = null;
               board();
               icons();
             }
-            return library(true);
+            return openShelf();
           }
           const n = addNode(null, draft(kind === "image" ? "image" : "video"));
           n.x =
-            dest === a
+            dest === a ||
+            Math.hypot(t.clientX - e.clientX, t.clientY - e.clientY) < 6
               ? a.x +
                 (port.classList.contains("left")
                   ? -cardWidth(n) - 60
                   : cardWidth(a) + 60)
               : (t.clientX - rect.left - p.x) / p.z;
-          n.y = dest === a ? a.y : (t.clientY - rect.top - p.y) / p.z - 140;
+          n.y =
+            dest === a ||
+            Math.hypot(t.clientX - e.clientX, t.clientY - e.clientY) < 6
+              ? a.y
+              : (t.clientY - rect.top - p.y) / p.z - 140;
           if (kind === "text") n.note = true;
-          if (
-            result(a) &&
-            kind !== "text" &&
-            (kind === "video" || asset(result(a)).type === "image")
-          )
-            n.d.refs = [result(a)];
-          else (p.edges ??= []).push([a.id, n.id]);
+          try {
+            if (left) linkFlow(p, n, a);
+            else linkFlow(p, a, n);
+          } catch (err) {
+            p.nodes = p.nodes.filter((x) => x !== n);
+            p.sel = a.id;
+            toast(err.message);
+            return;
+          }
           board();
           fit();
           icons();
@@ -1494,7 +1511,9 @@ function shotDeck(n, label, info) {
     btn("pickOption", name, icon, "", key, help);
   const model = db.models[d.type].includes(d.model)
     ? d.model
-    : db.models[d.type][0];
+    : n.managed
+      ? ""
+      : db.models[d.type][0];
   const refs = d.refs
     .map(
       (k) =>
@@ -1508,7 +1527,7 @@ function shotDeck(n, label, info) {
  <div class="row deckAssets">${sq("nodeAdd", "plus", id, "添加参考素材")}<div class="chipScroll">${refs}</div>${gap}${sq("copyDeck", "copy", id, "复制提示词")}${sq("growDeck", "maximize-2", id, "展开提示词")}</div>
  <textarea rows="3" spellcheck="false" data-shot="${id}" aria-label="${esc(label)}提示词" placeholder="输入提示词，键入 @ 引用素材…">${esc(d.prompt)}</textarea>
  <div class="deckActions">${pick("type", "", v ? "video" : "image", "切换图片或视频")}${pick("model", model ? pretty(model) : "选择模型", "", model ? "选择模型 · " + pretty(model) : "选择模型")}${btn("formats", !shape || shape === "auto" ? "自动画幅" : shape)}
- ${v ? pick("resolution", d.resolution) + btn("deckTime", d.seconds === -1 ? "自动" : d.seconds + "s", "clock-3") : (has ? pick("tier", tier(model)) : "") + btn("quantity", (d.count || 1) + " 张")}
+ ${v ? pick("resolution", d.resolution) + btn("deckTime", d.seconds === -1 ? "自动" : d.seconds + "s", "clock-3") : (has ? (imageProfile(model) && !imageProfile(model).sizes.length ? "" : pick("tier", d.imageSize || tier(model))) : "") + btn("quantity", (d.count || 1) + " 张")}
  ${sq("deckAt", "at-sign", id, "引用素材")}<span class="deckCost" title="${esc(info)}">${has ? esc(estimate(d).replace("预计 ", "")) : ""}</span>${btn(has ? "send" : "settings", "", has ? "arrow-up" : "key-round", "launch", "", has ? "生成" + names[d.type] : "配置 API")}</div>
  </div></section>`;
 }
@@ -1557,11 +1576,11 @@ function credentialRow(site, k) {
    current
      ? `<div class="row"><b class="clip">${esc(current.label || "默认密钥")}</b>${gap}${live ? "" : btn("useSite", "设为默认", "check", "soft mini", k)}${sq("clear", "trash-2", k, "移除当前密钥")}</div>
  ${extras.map((v, i) => '<div class="row"><span class="clip">' + esc(v || "备用密钥") + "</span>" + gap + btn("swapKey", "切换", "repeat", "mini soft", k + "|" + i) + sq("forgetKey", "trash-2", k + "|" + i, "删除备用密钥") + "</div>").join("")}
- <details class="customModels"><summary>查看可用模型（${current.models.length}）</summary><div class="modelChips">${current.models.map((m) => "<span>" + esc(pretty(m)) + "</span>").join("")}</div></details>`
+ ${btn("directoryAI", "管理模型 · " + (current.directory?.length || 0) + " 个发现", "sliders-horizontal", "mini", k)}<small>${current.offline ? "未查询目录" : "已查询目录"} · 生成能力以实际测试为准</small><details class="customModels"><summary>查看可用模型（${current.models.length}）</summary><div class="modelChips">${current.models.map((m) => "<span>" + esc(pretty(m)) + "</span>").join("")}</div></details>`
      : ""
  }
  <details class="addSecret" ${!current ? "open" : ""}><summary>${current ? "添加或重新验证密钥" : "配置密钥"}</summary>
- <input id="${k}Label" maxlength="24" placeholder="密钥备注（选填）">
+ <label><input type="checkbox" id="${k}Offline" ${current?.offline ? "checked" : ""}> 无 /models，仅加密保存，手动配置协议</label><input id="${k}Label" maxlength="24" placeholder="密钥备注（选填）">
  <div class="row secretInput"><input type="password" id="${k}Key" aria-label="${title} API Key" autocomplete="off" placeholder="${current ? "新密钥将启用，留空重新验证" : "粘贴本站的 API Key"}">${btn("verify", "验证并保存", "shield-check", "soft", k)}</div>
  <details class="customModels" ${current?.custom?.length ? "open" : ""}><summary>同协议模型 ID（选填）</summary><input id="${k}Models" value="${esc(current?.custom?.join(", "))}" placeholder="多个 ID 用逗号分开"><small>${k === "video" ? "需兼容 Seedance 视频接口" : "需兼容图片生成和编辑接口并返回 Base64 图片"}。验证只查询模型列表。</small></details></details>
  </div></details>`;
@@ -1574,18 +1593,30 @@ function mountSuggestions(box, source) {
   else if (source && shotField(source)) shotField(source).after(box);
   else $(".inspector")?.querySelector(".promptbar")?.before(box);
 }
-function suggestionGroups(box, items, held, d) {
-  const groups = [
-    ["当前参考", items.filter((x) => held.has(x.f.id))],
-    [
-      "本地导入",
-      items.filter((x) => !held.has(x.f.id) && x.source !== "generated"),
-    ],
-    [
-      "工作台生成",
-      items.filter((x) => !held.has(x.f.id) && x.source === "generated"),
-    ],
-  ];
+function suggestionGroups(box, items, held, d, projectMap) {
+  const groups = canvas()
+    ? [
+        ["当前参考", items.filter((x) => held.has(x.f.id))],
+        ...Object.entries(kindsAI).map(([k, v]) => [
+          v,
+          items.filter(
+            (x) =>
+              !held.has(x.f.id) &&
+              projectMap.get(x.f.id)?.some((r) => r.category === k),
+          ),
+        ]),
+      ].filter((x) => x[1].length)
+    : [
+        ["当前参考", items.filter((x) => held.has(x.f.id))],
+        [
+          "本地导入",
+          items.filter((x) => !held.has(x.f.id) && x.source !== "generated"),
+        ],
+        [
+          "工作台生成",
+          items.filter((x) => !held.has(x.f.id) && x.source === "generated"),
+        ],
+      ];
   box.innerHTML = "";
   if (!items.length) {
     box.innerHTML = "<small>没有匹配的素材</small>";
@@ -1613,7 +1644,12 @@ function suggestionGroups(box, items, held, d) {
           .map((x) => {
             const f = x.f,
               used = held.has(f.id),
-              label = used ? refName(d, f.id) : f.name;
+              rr = canvas() ? projectMap.get(f.id) || [] : [],
+              label =
+                (used ? refName(d, f.id) : rr[0]?.role_name || f.name) +
+                (rr.length
+                  ? " · " + rr.map((r) => r.version_id).join("/")
+                  : "");
             return `<div class="mentionLine"><button data-act="mention" data-id="${f.id}" title="${esc(f.name)}"><span class="refPic">${thumb(f.id)}</span><span class="clip">${esc(label)}</span><small>${names[f.type]}</small>${ico(used ? "at-sign" : "plus")}</button>${used ? sq("alias", "pencil", f.id, "改名") : ""}</div>`;
           })
           .join(""),

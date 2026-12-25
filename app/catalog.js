@@ -71,6 +71,7 @@ const Catalog = (() => {
         for (const k of d?.[field] || []) use(k, p, where);
     }
     for (const p of state.projects) {
+      for(const a of p.resources||[]) use(a.file,p,"项目资产 · "+a.role_name)
       draft(p.draft, p, "草稿");
       draft(p.backup, p, "上份草稿");
       for (const n of p.nodes) {
