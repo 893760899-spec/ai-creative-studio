@@ -1,0 +1,513 @@
+/* Keep the outside of each node uncontained so ports and popovers stay reachable. */
+body.night {
+  --bg-canvas: #111317;
+  --bg-surface: #1c1f26;
+  --bg-chrome: #16181d;
+  --bg-elevated: #242731;
+  --paper: #1c2027;
+  --edge: #343841;
+  --pm-accent: #99afff;
+  --quiet: #9ba5b6;
+  color-scheme: dark;
+}
+body {
+  --hair: #828da633;
+  --focus: #849fff;
+  --radius: 12px;
+  font-size: 13px;
+}
+body button,
+body select,
+body input {
+  border-radius: 8px;
+}
+body .plane {
+  background-image: none !important;
+  touch-action: none;
+}
+.cineGrid {
+  pointer-events: none;
+  position: absolute;
+  inset: 0 -70px -70px 0;
+  background: radial-gradient(circle, #818ca541 0.7px, transparent 0.9px) 0
+    0/16px 16px;
+  will-change: transform;
+  transform-origin: 0 0;
+}
+body .plane .world {
+  transform-origin: 0 0;
+  backface-visibility: hidden;
+}
+body.night .plane {
+  background-color: #111317 !important;
+}
+body .world {
+  will-change: transform;
+  transition: none !important;
+}
+body .world .node,
+body .world .node *,
+body .tile,
+body .sTile,
+body .world .refBundle {
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+body .world .node {
+  transition: none !important;
+}
+body .world .node .shotVisual,
+body .sTile,
+body .tile {
+  border-radius: var(--radius) !important;
+  border: 1px solid var(--hair) !important;
+  box-shadow: none !important;
+}
+body.night .world .node .shotVisual,
+body.night .sTile,
+body.night .tile {
+  background: #1c2027 !important;
+}
+body .world .node.selected .shotVisual,
+body .world .node.wbSelected .shotVisual,
+body .sTile.sOn,
+body .tile.chosen {
+  outline: 2px solid var(--focus) !important;
+  outline-offset: 2px;
+}
+body .world .node.wbSelected {
+  outline: none !important;
+}
+body .world .node .nodeTop .square {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+body .world .node:is(:hover, :focus-within, .selected) .nodeTop .square {
+  opacity: 1;
+}
+body .world .node .nodeTop small {
+  display: none;
+}
+body .world .node .nodeTop .tag {
+  font-weight: 600;
+  font-size: 13px;
+}
+body .world .node .picture,
+.stillView,
+.tile .picture,
+.sPic {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px !important;
+  background-color: #151820;
+}
+body .world .node:not(.selected) .picture,
+body .world .node:not(.selected) .nodeCaption,
+body .tile,
+body .sTile {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 170px;
+}
+body .world .node .picture.fullBleed:not([style*="aspect-ratio"]) {
+  aspect-ratio: 16/10;
+}
+body .world .node .picture.fullBleed:after {
+  display: none !important;
+}
+body .world .node .picture .still,
+.stillView .still {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  display: block;
+}
+body .world .node .picture > .playTag,
+.playTag {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  padding-left: 2px;
+  background: #0c101ac9;
+  border: 1px solid #ffffff55;
+  border-radius: 50%;
+  font-size: 13px;
+  color: white;
+  pointer-events: none;
+  z-index: 3;
+}
+body .world .node .picture > .playTag[data-act] {
+  pointer-events: auto !important;
+  cursor: pointer;
+}
+.stillView {
+  height: 172px;
+  cursor: pointer;
+}
+.offline {
+  display: grid;
+  place-items: center;
+  min-height: 86px;
+  color: #e5b88c;
+  font-size: 12px;
+  padding: 10px;
+}
+body .world .node .picture .wbBadge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 2px 9px;
+  height: 23px;
+  border-radius: 14px;
+  background: #0d111ce0;
+  color: #f0f4ff;
+  border: 1px solid #ffffff23;
+  pointer-events: auto !important;
+  cursor: pointer;
+}
+.wbBadge:before {
+  content: "";
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  background: #9da7bc;
+}
+.wbBadge[data-phase="approved"]:before {
+  background: #53dfb4;
+}
+.wbBadge[data-phase="busy"]:before {
+  background: #ffc976;
+}
+.wbBadge[data-phase="error"]:before,
+.wbBadge.wbWarn:before {
+  background: #ff707a;
+}
+body .world .node.deckNode.deckClosed .nodeBottom {
+  display: block !important;
+  width: var(--mediaWidth);
+  margin: 0 auto;
+  padding: 0 4px;
+}
+body .node .nodeCaption {
+  height: 31px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+body .world .node .nodeCaption .clip {
+  max-width: calc(100% - 32px);
+  font-size: 12px;
+}
+body .world .wires > g.reference .wireInk {
+  stroke: #72859e;
+  stroke-width: 1.25;
+  stroke-dasharray: none;
+}
+body .world .wires > g.manual .wireInk {
+  stroke: #92acff;
+  stroke-width: 2;
+  stroke-dasharray: none;
+}
+body .world .wires.hasFocus > g:not(.lit):not(:hover) {
+  opacity: 0.24;
+}
+body .world .wires > g.lit .wireInk {
+  stroke: #9bc7ff;
+  stroke-width: 2.3;
+}
+body .world .wires > g.bundled .snip {
+  display: none;
+}
+body .world .refBundle {
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--hair);
+  height: 152px;
+  animation: revealGroup 0.16s ease-out;
+}
+.refBundle div {
+  position: relative;
+  height: 98px;
+  display: block;
+}
+.refBundle div img {
+  position: absolute;
+  left: 14px;
+  top: 4px;
+  width: 100px;
+  height: 88px;
+  object-fit: cover;
+  border: 2px solid #474e60;
+  border-radius: 9px;
+  transform: rotate(-7deg);
+  transition: transform 0.16s;
+}
+.refBundle img:nth-child(2) {
+  transform: translateX(6px) rotate(6deg);
+}
+.refBundle img:nth-child(3) {
+  transform: translate(3px, 2px) rotate(-2deg);
+}
+.refBundle img:nth-child(4) {
+  transform: translateY(4px);
+}
+.refBundle:hover img:first-child {
+  transform: translateX(-8px) rotate(-12deg);
+}
+.refBundle:hover img:nth-child(2) {
+  transform: translateX(13px) rotate(11deg);
+}
+.refBundle b {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  border-radius: 12px;
+  background: #32415a;
+  color: #dce5ff;
+  padding: 4px 7px;
+  font-size: 11px;
+}
+.refBundle {
+  text-align: right;
+}
+@keyframes revealGroup {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+body
+  .plane.overview
+  .world
+  .node
+  :is(.nodeTop .square, .nodeBottom, .shotDeck, .corner, .jack, .playTag) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+body .plane.overview .world .node .shotDeck {
+  display: none !important;
+}
+body .plane.overview .world .node .nodeTop .tag {
+  font-size: 17px;
+}
+body .plane .dock,
+body #view > .bar {
+  border: 1px solid var(--hair) !important;
+  border-radius: 22px !important;
+  padding: 4px 10px !important;
+  gap: 5px;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+body.night .plane .dock,
+body.night #view > .bar {
+  background: #1f232bf5 !important;
+}
+body #view > .bar {
+  margin: 5px 9px;
+  min-height: 42px;
+  scrollbar-width: thin;
+}
+body #view > .bar button,
+body .dock button {
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 16px;
+  white-space: nowrap;
+}
+body #view > .bar .canvasActions {
+  gap: 3px;
+}
+body .plane .dock {
+  left: 14px !important;
+  right: auto !important;
+  transform: none !important;
+  bottom: 14px !important;
+}
+body .sTile,
+body .tile {
+  padding: 8px;
+}
+body .tile .picture,
+body .sTile .sPic {
+  border-radius: 9px !important;
+}
+body .world .node .picture:has(img.still) {
+  background-color: #14171e !important;
+}
+
+body .picture > .playTag,
+body .sPic > .playTag,
+body .stillView > .playTag,
+body .offline[data-act] {
+  cursor: pointer;
+  pointer-events: auto !important;
+}
+body .playing > .playTag,
+body .playing > .wbBadge {
+  display: none !important;
+}
+body .world .node .picture video.cinePlayer,
+body video.cinePlayer {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  pointer-events: auto !important;
+  z-index: 8 !important;
+  background: #111;
+}
+body .world .node .picture .offline {
+  position: relative;
+  z-index: 5;
+  pointer-events: auto !important;
+}
+body .world .node .picture .wbBadge {
+  max-width: calc(100% - 16px);
+  white-space: nowrap;
+  overflow: hidden;
+}
+body .plane .world .wires .manual .wireInk {
+  marker-end: url(#flowArrow);
+}
+body .refBundle {
+  padding-bottom: 11px;
+}
+body .world .node.assetNode .picture.fullBleed {
+  position: relative !important;
+}
+body .world .node.assetNode .picture.fullBleed .still {
+  object-fit: contain !important;
+}
+body .world .node .picture.newShot .wbBadge {
+  display: flex !important;
+  transform: none !important;
+  bottom: auto !important;
+}
+
+.generationLive {
+  color: var(--accent, #9986ff);
+  padding: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+body button[aria-busy="true"] {
+  cursor: wait;
+  opacity: 0.85;
+  white-space: nowrap;
+  width: auto !important;
+  min-width: 76px;
+  padding: 5px 10px !important;
+  font-size: 12px;
+}
+body .videoCover {
+  position: relative !important;
+  overflow: hidden !important;
+  display: block !important;
+  isolation: isolate;
+  min-width: 0;
+  min-height: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 0 !important;
+  border-radius: inherit;
+  line-height: 0;
+  box-sizing: border-box;
+  container-type: inline-size;
+}
+body .videoCover > img.still {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain;
+}
+body .videoCover > .playTag {
+  position: absolute !important;
+  inset: 50% auto auto 50% !important;
+  transform: translate(-50%, -50%) !important;
+  display: grid !important;
+  place-items: center;
+  box-sizing: border-box;
+  line-height: 1;
+  pointer-events: none;
+  width: clamp(14px, 34cqw, 34px) !important;
+  height: clamp(14px, 34cqw, 34px) !important;
+  font-size: clamp(8px, 15cqw, 13px) !important;
+  padding: 0 0 0 1px !important;
+}
+body :is(.picture, .sPic, .stillView) > .videoCover > .playTag {
+  cursor: pointer;
+  pointer-events: auto !important;
+}
+body .playing > .videoCover {
+  visibility: hidden;
+}
+body .world .node .picture.rendering {
+  position: relative !important;
+  overflow: hidden !important;
+}
+body .world .node .picture.rendering > .wbBadge,
+body .picture.rendering::after,
+body .picture.rendering::before {
+  display: none !important;
+  content: none !important;
+}
+body .world .node .picture.rendering > .flowBusy {
+  background: #202534;
+  z-index: 5;
+  color: #f1f3ff;
+  text-align: center;
+  gap: 10px;
+  line-height: 1.35;
+}
+body .picture.rendering .flowBusy :is(b, small, span) {
+  position: relative;
+  flex: none;
+  inset: auto;
+  margin: 0;
+}
+body .picture.rendering .flowBusy small {
+  color: #b7bfd2;
+}
+body .removeProject label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  line-height: 1.6;
+  cursor: pointer;
+  margin: 12px 0;
+}
+body .removeProject input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0;
+  accent-color: #cc3546;
+}
+body .removeProject small[hidden] {
+  display: none !important;
+}
+body .removeProject small {
+  color: #ed6572;
+  line-height: 1.6;
+}
+body #projectDeletion #confirmDeletion.permanent {
+  transition: none !important;
+  background: #c4293e !important;
+  color: white !important;
+  border-color: #ea5362 !important;
+}

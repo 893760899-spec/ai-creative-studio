@@ -143,8 +143,8 @@ function copyInbox(oldFolder, next) {
 }
 function snapshotBeforeUpgrade(db, directory, ui) {
   // A consistent SQLite snapshot includes committed WAL records and encrypted settings.
-  const snapshot = path.join(directory, "studio-before-1.6.8.db");
-  if (ui && ui.reviewVersion !== "1.6.8" && !fs.existsSync(snapshot)) {
+  const snapshot = path.join(directory, "studio-before-1.8.2.db");
+  if (ui && ui.reviewVersion !== "1.8.2" && !fs.existsSync(snapshot)) {
     const tmp = snapshot + "." + require("crypto").randomUUID() + ".tmp";
     db.prepare("VACUUM INTO ?").run(tmp);
     fs.renameSync(tmp, snapshot);

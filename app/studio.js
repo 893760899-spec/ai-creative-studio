@@ -118,115 +118,17 @@ function tidy() {
   fit();
 }
 function wires() {
-  const svg = $(".wires");
-  if (!svg) return;
-  const p = P(),
-    nodes = p.nodes,
-    lines = [],
-    seen = new Set();
-  const visuals = new Map(
-    many(".world .node").map((node) => [
-      node.dataset.node,
-      node.querySelector(".shotVisual"),
-    ]),
-  );
-  function line(from, to, manual) {
-    if (!from || !to || from === to || seen.has(from.id + to.id)) return;
-    seen.add(from.id + to.id);
-    const visual = (n) => {
-      const el = visuals.get(n.id);
-      return el
-        ? {
-            w: el.offsetWidth,
-            h: el.offsetHeight,
-            x: n.x + el.offsetLeft,
-            y: n.y + el.offsetTop,
-          }
-        : null;
-    };
-    const a = visual(from),
-      b = visual(to);
-    if (!a || !b) return;
-    const side = (box, dir) => {
-      const port = box.querySelector(dir > 0 ? ".right" : ".left");
-      return [
-        box.offsetLeft + port.offsetLeft + port.offsetWidth / 2,
-        box.offsetTop + port.offsetTop,
-      ];
-    };
-    const [x1, y1] = side(visuals.get(from.id), 1),
-      [x2, y2] = side(visuals.get(to.id), -1);
-    const x = from.x + x1,
-      y = from.y + y1,
-      r = to.x + x2,
-      s = to.y + y2;
-    const delta = Math.max(58, Math.abs(r - x) * 0.4),
-      mid = [x + delta, y, r - delta, s],
-      center = (x + r) / 2;
-    lines.push(
-      `<g data-edge="${from.id}|${to.id}" class="${manual ? "manual" : "reference"} ${[from.id, to.id].includes(p.sel) ? "lit" : ""}"><path class="wireHit" d="M${x},${y} C${mid.join(" ")} ${r},${s}" fill="none"/><path class="wireInk" d="M${x},${y} C${mid.join(" ")} ${r},${s}" fill="none"/><circle cx="${x}" cy="${y}" r="4"/><circle cx="${r}" cy="${s}" r="4"/><g class="snip" transform="translate(${center},${(y + s) / 2})"><title>${manual ? "删除自定义连线" : "断开参考引用"}</title><circle r="11"/><path d="M-3 -3L3 3M3 -3L-3 3"/></g></g>`,
-    );
-  }
-  for (const n of nodes) {
-    const keys = foldedImages(n);
-    if (keys.length) {
-      const el = visuals.get(n.id),
-        port = el?.querySelector(".left");
-      if (port) {
-        const x = n.x + el.offsetLeft + port.offsetLeft + port.offsetWidth / 2,
-          y = n.y + el.offsetTop + port.offsetTop;
-        lines.push(
-          '<path class="wireInk" fill="none" d="M' +
-            (n.x - 44) +
-            " " +
-            (n.y + 108) +
-            " C" +
-            n.x +
-            " " +
-            (n.y + 108) +
-            " " +
-            (x - 44) +
-            " " +
-            y +
-            " " +
-            x +
-            " " +
-            y +
-            '"/>',
-        );
-      }
-    }
-    for (const k of n.d?.refs || []) {
-      if (keys.includes(k) || n.feed?.includes(k)) continue;
-      line(
-        nearby(nodes, n, k) ||
-          nodes.find((o) => o !== n && o.d && result(o) === k),
-        n,
-        false,
-      );
-    }
-    if (n.dep) line(findShot(p, n.dep.shot_id), n, true);
-  }
-  for (const [a, b] of p.edges || [])
-    line(
-      nodes.find((n) => n.id === a),
-      nodes.find((n) => n.id === b),
-      true,
-    );
-  svg.innerHTML = lines.join("");
+  wireGraph();
 }
 function canvasMedia(f) {
-  if (!f) return "";
+  if (!f || f.missing) return poster(f);
   if (f.type === "audio")
     return (
       '<div class="soundPlate">' +
       ico("audio-lines") +
       "<span>音频参考</span></div>"
     );
-  const src = local(f.id);
-  return f.type === "image"
-    ? `<img alt="${esc(f.name)}" draggable="false" src="${src}">`
-    : `<video muted playsinline preload="metadata" src="${src}#t=0.05"></video>`;
+  return poster(f, true);
 }
 let openDeckId = null;
 function shotTitle(n) {
@@ -333,8 +235,10 @@ function drawCard(n) {
     flowBusy(last) && !isAsset
       ? flowStatus(last)
       : visual
-        ? canvasMedia(visual).replace("<video muted", "<video controls muted")
-        : ico(isAsset ? "file-question" : medium);
+        ? canvasMedia(visual)
+        : isAsset
+          ? poster(null)
+          : ico(medium);
   const ratio = n.d && (n.d.type === "video" ? n.d.ratio : n.d.shape);
   const dimensions = /^\d+:\d+$/.test(ratio)
     ? ratio.replace(":", "/")
@@ -348,11 +252,11 @@ function drawCard(n) {
       ? last.status
       : (view ? version(n, view) + " · " : "") + summary(n.d);
   return `<div class="node ${n.d && !n.note ? "deckNode" : ""} ${deckOpen(n) ? "" : "deckClosed"} ${n.note ? "textNote" : ""} ${isAsset ? "assetNode" : "shotNode"} ${P().sel === n.id ? "selected" : ""}" data-node="${n.id}" style="left:${n.x}px;top:${n.y}px;width:${cardWidth(n)}px;--mediaWidth:${mediaWidth(n)}px">
- <div class="shotVisual"><button class="jack left" title="添加上游参考 · 输入">+</button><button class="jack right" title="延续到下一镜头 · 输出">+</button><div class="row nodeTop">${!isAsset && !n.note ? `<button type="button" class="tag shotName" data-act="selectShot" data-id="${n.id}" title="${esc(label)} · 双击改名">${ico(medium)}<span class="clip">${esc(label)}</span></button>` : `<span class="tag">${ico(isAsset ? (f?.type === "image" ? "image" : f?.type === "video" ? "film" : "music") : n.note ? "type" : medium)}${esc(label)}</span>`}${running ? `<small class="clip">${esc(last.status)}</small>` : view ? `<small>${esc(version(n, view))}</small>` : ""}${gap}
+ <div class="shotVisual"><button class="jack left" title="添加上游参考 · 输入">+</button><button class="jack right" title="延续到下一镜头 · 输出">+</button><div class="row nodeTop">${!isAsset && !n.note ? `<button type="button" class="tag shotName" data-act="selectShot" data-id="${n.id}" title="${esc(label)} · 双击改名">${ico(medium)}<span class="clip">${esc(label)}</span></button>` : `<span class="tag">${ico(isAsset ? (f?.type === "image" ? "image" : f?.type === "video" ? "film" : "music") : n.note ? "type" : medium)}${esc(label)}</span>`}${running ? `<small class="clip">${esc(taskLabel(last))}</small>` : view ? `<small>${esc(version(n, view))}</small>` : ""}${gap}
  ${refImages(n).length >= 6 ? sq("bundle", "layers", n.id, n.foldRefs ? "展开参考图" : "折叠参考图") : ""}${visual ? sq("preview", "expand", visual.id, "放大预览") : ""}${n.d && !n.note ? sq("foldDeck", "chevron-down", n.id, deckOpen(n) ? "隐藏编辑器" : "展开编辑器") : ""}${isAsset ? "" : sq("nodeAdd", "plus", n.id, "添加参考素材")}${sq("drop", "trash-2", n.id, "从画布移除")}</div>
- <div class="picture ${visual ? "fullBleed" : "newShot"}" style="${dimensions ? "aspect-ratio:" + dimensions : ""}">${art}</div>${n.note ? "" : ["nw", "ne", "sw", "se"].map((c) => `<button class="corner ${c}" data-corner="${c}" tabindex="-1" aria-label="拖动缩放" title="拖动缩放 · 双击恢复默认大小"></button>`).join("")}</div>
+ <div class="picture ${flowBusy(last) && !isAsset ? "fullBleed rendering" : visual ? "fullBleed" : "newShot"}" style="${dimensions ? "aspect-ratio:" + dimensions : ""}">${art}</div>${n.note ? "" : ["nw", "ne", "sw", "se"].map((c) => `<button class="corner ${c}" data-corner="${c}" tabindex="-1" aria-label="拖动缩放" title="拖动缩放 · 双击恢复默认大小"></button>`).join("")}</div>
  ${!isAsset && !n.note ? shotDeck(n, label, info) : ""}
- <div class="nodeBottom"><div class="row nodeCaption"><span class="clip" title="${esc(isAsset ? f?.name : info)}">${esc(isAsset ? f?.name : info)}</span>${gap}${isAsset ? "<small>" + info + "</small>" : sq("editShot", "pencil-line", n.id, "编辑提示词")}</div>
+ <div class="nodeBottom"><div class="row nodeCaption"><span class="clip" title="${esc(isAsset ? f?.name : n.d?.prompt || info)}">${esc(isAsset ? f?.name : n.d?.prompt || info)}</span>${gap}${isAsset ? "<small>" + info + "</small>" : sq("editShot", "pencil-line", n.id, "编辑提示词")}</div>
  ${!n.note ? "" : `<textarea rows="3" spellcheck="false" data-shot="${n.id}" aria-label="${esc(label)}提示词" placeholder="输入分镜提示词，@ 引用素材…">${esc(n.d.prompt)}</textarea>`}</div></div>`;
 }
 function syncShot() {
@@ -384,6 +288,7 @@ function chooseShot(id) {
       el.classList.toggle("selected", el.dataset.node === id);
     showDeck(null);
     inspect();
+    generationControls();
     wires();
     save();
   }
@@ -395,7 +300,7 @@ function board() {
   if (!world) return;
   resizeCards?.disconnect();
   flowSync(p);
-  world.innerHTML = '<svg class="wires"></svg>' + flowDisplay(p);
+  diffWorld(p, world);
   if (p.sel !== openDeckId) openDeckId = null;
   showDeck(openDeckId);
   const plane = $(".plane");
@@ -419,24 +324,13 @@ function board() {
   inspect();
   foldPanel();
   requestAnimationFrame(paintFlow);
+  studioTools();
+  generationControls();
   resizeCards = new ResizeObserver(() => {
-    if (canvas() && world.isConnected) wires();
+    if (world.isConnected && !drag) requestWires();
   });
-  for (const el of many(".node", world)) resizeCards.observe(el);
-  for (const el of many(".fullBleed video", world))
-    el.onloadedmetadata = () => {
-      if (
-        el.videoWidth &&
-        el.isConnected &&
-        !el.parentElement.style.aspectRatio
-      ) {
-        el.parentElement.style.aspectRatio =
-          el.videoWidth + "/" + el.videoHeight;
-        wires();
-      }
-    };
+  for (const el of many(".node .shotVisual", world)) resizeCards.observe(el);
 }
-
 let settingsPage = "model",
   serviceId,
   archiveBusy = false;
@@ -494,7 +388,7 @@ function settings(page = "model", id = serviceId) {
  <p class="hint">只恢复可信备份。备份包含回收站素材与提示词，请妥善保管。迁移后需在新电脑重新配置个人密钥。</p>
  <div id="backupMessage" role="status"></div></div>`;
   }
-  show("API 设置", title + html, true);
+  show("API 设置", title + wb("queuePanel", "视频上传与并发设置") + html, true);
   modal.classList.add("prefs");
 }
 function editSite(site) {
@@ -607,11 +501,9 @@ function touchMedia(keys) {
 }
 function thumb(k) {
   const f = asset(k);
-  if (!f || f.missing) return ico("file-question");
+  if (!f || f.missing) return poster(f);
   if (f.type === "audio") return ico("audio-lines");
-  if (f.type === "video")
-    return `<video src="${local(k)}#t=0.05" muted preload="metadata"></video>`;
-  return `<img loading="lazy" decoding="async" draggable="false" alt="${esc(f.name)}" src="aistudio://thumb/${k}">`;
+  return poster(f);
 }
 function selectMenu(field, label, items, value) {
   return `<select aria-label="${label}" data-filter="${field}">${[["", label], ...items].map(([k, v]) => `<option value="${esc(k)}" ${k === value ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
@@ -671,7 +563,7 @@ function library(select = false, filter, keep = false) {
     picking ? "关联商品素材" : select ? "选择参考素材" : "素材库",
     `<div class="libbar">${tab === "trash" ? "" : btn("origin", "本地素材", "folder", libFilters.source === "local" ? "active" : "plain", "local") + btn("origin", "生成", "sparkles", libFilters.source === "generated" ? "active" : "plain", "generated")}${(imageOnly ? ["image"] : ["image", "video", "audio"]).map((k) => btn("libtab", names[k] + " " + info.rows.filter((x) => !x.f.trash && x.f.type === k && (!libFilters.source || libFilters.source === "copies" || x.source === libFilters.source)).length, k === "image" ? "image" : k === "video" ? "film" : "music", tab === k ? "active" : "plain", k)).join("")}${select ? "" : btn("libtab", "回收站", "trash-2", tab === "trash" ? "active" : "plain", "trash")}${gap}${!select ? btn("products", "商品档案", "package", "plain") : ""}${btn("import", "本地导入", "plus", select ? "soft" : "purple", picking ? "product" : select ? "choose" : "library")}${select ? btn("apply", picking ? "确认关联 (" + basket.length + ")" : "添加所选 (" + basket.length + ")", "check", "purple") : ""}</div>
  <div class="filters"><label>${ico("search")}<input id="fileSearch" aria-label="搜索素材" placeholder="名称、SKU、标签或项目" value="${esc(libFilters.query)}"></label>${opts.map(([k, v, x]) => selectMenu(k, v, x, libFilters[k])).join("")}${sq("resetFilter", "rotate-ccw", "", "清除筛选")}</div>
- <div class="tiles"><div class="vSpace"></div></div><div class="libFoot"><span id="matchCount"></span>${gap}${select ? (picking ? btn("returnProduct", "返回商品", "", "mini") : "双击快速添加 · Enter 确认多选") : stats + btn("dedup", "去重整理", "copy-check", "plain mini") + btn("settingsPage", "备份迁移", "archive", "plain mini", "archive")}</div>`,
+ <div class="tiles"><div class="vSpace"></div></div><div class="libFoot"><span id="matchCount"></span>${gap}${select ? (picking ? btn("returnProduct", "返回商品", "", "mini") : "双击快速添加 · Enter 确认多选") : eraseToolbar() + stats + btn("dedup", "去重整理", "copy-check", "plain mini") + btn("settingsPage", "备份迁移", "archive", "plain mini", "archive")}</div>`,
     true,
   );
   modal.classList.add("libraryPage");
@@ -713,12 +605,12 @@ function tile(x) {
   return `<article class="tile ${i >= 0 ? "chosen" : ""}" data-key="${f.id}"><div class="picture" data-act="${choosing ? "toggle" : "preview"}" data-id="${f.id}">${thumb(f.id)}</div>
  <p class="clip" title="${esc(f.name)}">${esc(f.name)}</p>
  <small class="tileMeta"><span class="clip">${esc(title)}</span>${gap}${f.missing ? "缺失" : copies > 1 ? "相同 " + copies + " 份" : formatSize(f.bytes)}</small>
- ${!choosing && !f.trash ? '<div class="fileOps">' + sq("renameFile", "pencil", f.id, "重命名") + sq("trashFile", "trash-2", f.id, "移入回收站") + "</div>" : ""}<div class="row">${ops}</div></article>`;
+ ${!choosing && !f.trash ? '<div class="fileOps">' + sq("shareWB", "library", f.id, "复制到公共库") + sq("renameFile", "pencil", f.id, "重命名") + sq("eraseOne", "trash", f.id, "永久删除") + sq("markErase", eraseSet.has(f.id) ? "check-square" : "square", f.id, "批量选择") + sq("trashFile", "trash-2", f.id, "移入回收站") + "</div>" : ""}<div class="row">${ops}</div></article>`;
 }
 let matching = [],
   gridPage = "";
 function filterLibrary() {
-  matching = Catalog.filter(catalog(), { ...libFilters, tab });
+  matching = sortedMedia(Catalog.filter(catalog(), { ...libFilters, tab }));
   $("#matchCount").textContent =
     matching.length + " 份" + (tab === "trash" ? "已删除素材" : names[tab]);
   $(".tiles").scrollTop = 0;
@@ -1215,7 +1107,13 @@ const actions150 = {
   },
 };
 function checkImport(ids) {
-  const n = ids.filter((k) => asset(k)?.blob).length;
+  const n = ids.filter(
+    (k) =>
+      asset(k)?.blob &&
+      db.assets.some(
+        (f) => f.id !== k && (f.blob || f.id + "." + f.ext) === asset(k).blob,
+      ),
+  ).length;
   if (n) setTimeout(() => toast(n + " 份素材内容相同，已共用本机文件"), 70);
 }
 document.addEventListener("change", (e) => {
@@ -1774,8 +1672,10 @@ document.addEventListener(
         ((top ? start.bottom : start.top) - (top ? now.bottom : now.top)) / z;
       el.style.left = n.x + "px";
       el.style.top = n.y + "px";
-      wires();
+      requestWires();
     };
+    let resizeTick = 0,
+      desired;
     const move = (t) => {
       if (t.pointerId !== e.pointerId || !el.isConnected) return;
       const dx = (t.clientX - e.clientX) * (left ? -1 : 1),
@@ -1784,20 +1684,29 @@ document.addEventListener(
         Math.abs(dx) >= Math.abs(dy)
           ? dx
           : (dy * start.width) / Math.max(1, start.height);
-      place(initial + delta / z);
+      desired = initial + delta / z;
+      if (!resizeTick)
+        resizeTick = requestAnimationFrame(() => {
+          resizeTick = 0;
+          place(desired);
+        });
     };
     function stop(t) {
       if (t.pointerId !== undefined && t.pointerId !== e.pointerId) return;
       for (const k of ["pointerup", "pointercancel", "blur"])
         window.removeEventListener(k, stop, true);
       window.removeEventListener("pointermove", move, true);
+      if (resizeTick) {
+        cancelAnimationFrame(resizeTick);
+        place(desired);
+      }
       el.classList.remove("resizing");
       if (t.type === "pointercancel") {
         place(stored);
         n.x = originX;
         n.y = originY;
       }
-      if (P() === p && el.isConnected) save();
+      if (P() === p && el.isConnected) deferViewSave();
     }
     if (e.isTrusted) corner.setPointerCapture(e.pointerId);
     window.addEventListener("pointermove", move, true);

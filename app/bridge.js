@@ -28,31 +28,54 @@ module.exports = function bridge(win, ops, enabled, saved, remember) {
   ipcMain.on("canvas-answer", (e, { key, result }) => {
     if (e.sender === win.webContents) pending.get(key)?.(result);
   });
-  const request = (q) =>
+  const failure = (code, message) => ({
+    ok: false,
+    code,
+    message,
+    retryable: true,
+  });
+  const interrupt = () => {
+    for (const done of [...pending.values()])
+      done(failure("RENDERER_GONE", "工作台已重载，请重新读取项目后重试"));
+  };
+  win.webContents.on("render-process-gone", interrupt);
+  win.webContents.on("destroyed", interrupt);
+  win.webContents.on("did-start-loading", interrupt);
+  const request = (q, socket, until) =>
     new Promise((resolve) => {
       const key = crypto.randomUUID(),
         done = (r) => {
           clearTimeout(timer);
+          socket.off("close", lost);
           pending.delete(key);
           resolve({ ...r, request_id: q.request_id });
         };
+      const lost = () =>
+        done(failure("DISCONNECTED", "连接中断，请核对项目状态"));
       const timer = setTimeout(
-        () => done({ ok: false, code: "TIMEOUT", message: "请查询操作状态" }),
-        22000,
+        () => done(failure("TIMEOUT", "工作台响应超时，请先查询原操作再重试")),
+        Math.max(1, until - Date.now()),
       );
+      socket.once("close", lost);
+      if (win.isDestroyed() || win.webContents.isDestroyed()) return lost();
       pending.set(key, done);
       if (["review_request", "submit_generation"].includes(q.name)) {
         win.show();
         win.focus();
       }
-      win.webContents.send("canvas-command", {
-        key,
-        name: q.name,
-        args: q.args,
-      });
+      try {
+        win.webContents.send("canvas-command", {
+          key,
+          name: q.name,
+          args: q.args,
+        });
+      } catch {
+        lost();
+      }
     });
   const server = net.createServer((socket) => {
     let data = "";
+    const until = Date.now() + 22000;
     socket.setTimeout(30000, () => socket.destroy());
     socket
       .on("error", () => {})
@@ -73,16 +96,20 @@ module.exports = function bridge(win, ops, enabled, saved, remember) {
             return socket.destroy();
           queue = queue
             .then(() =>
-              running && token === q.token
-                ? request(q)
-                : { ok: false, code: "OFFLINE" },
+              socket.destroyed || Date.now() >= until
+                ? failure("QUEUE_TIMEOUT", "等待超时，未执行，可重试")
+                : running && token === q.token
+                  ? request(q, socket, until)
+                  : { ok: false, code: "OFFLINE" },
             )
-            .then((r) =>
-              socket.end(
-                JSON.stringify(r)
-                  .replace(/https?:[^"\s]+/gi, "[链接]")
-                  .replace(/(?:sk-|AKID)[\w-]{12,}/g, "[隐藏]") + "\n",
-              ),
+            .then(
+              (r) =>
+                !socket.destroyed &&
+                socket.end(
+                  JSON.stringify(r)
+                    .replace(/https?:[^"\s]+/gi, "[链接]")
+                    .replace(/(?:sk-|AKID)[\w-]{12,}/g, "[隐藏]") + "\n",
+                ),
             )
             .catch(() => socket.destroy());
         } catch {
@@ -123,6 +150,7 @@ module.exports = function bridge(win, ops, enabled, saved, remember) {
       } catch {
         notice = "原磁盘离线，旧会话已失效";
       }
+      interrupt();
       server.close();
     }
     running = on;
@@ -232,7 +260,8 @@ module.exports = function bridge(win, ops, enabled, saved, remember) {
     }
     return { running, root, spec, profile, notice, moved, copied };
   };
-  ops.inbox = (name) => {
+  ops.inbox = (a) => {
+    const { name, project, category } = typeof a === "string" ? { name: a } : a;
     if (
       !running ||
       !/^[-\p{L}\p{N} _().]+\.(jpg|jpeg|png|webp|mp4|mp3|wav|m4a)$/iu.test(name)
@@ -241,6 +270,8 @@ module.exports = function bridge(win, ops, enabled, saved, remember) {
     const file = path.join(inbox, name),
       stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > 100000000) throw Error("文件无效");
-    return ops.ingest([{ name, bytes: fs.readFileSync(file) }])[0];
+    return ops.ingest([
+      { name, project, category, bytes: fs.readFileSync(file) },
+    ])[0];
   };
 };

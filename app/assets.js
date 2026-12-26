@@ -109,7 +109,7 @@ function paintShelf() {
    )
    .join("")}<hr>${btn("sPublic", "全部文件管理", "folders", "plain")}</div>
  <div class="sMain"><div class="row"><input id="sQuery" placeholder="搜索角色、标签、用途或资产 ID" value="${esc(s.q)}"><select id="sFilter">${["", "待登记", "待审核", "已锁定"].map((x) => opt(x, x || "全部状态", s.filter)).join("")}</select></div><div id="sGrid"></div></div></div>
- <div class="row"><small>${shot ? "当前分镜 · " + esc(shot.title || shot.order) : here ? "选择素材后添加到" + (canvas() ? "画布" : "对话") : "切回当前项目可引用到分镜"}</small>${gap}${btn("sClear", "清空选择", "", "plain")}${here ? btn("sApply", shot ? "引用到当前分镜" : "添加所选", "check", "purple") : ""}</div></section>`,
+ <div class="row"><small>${shot ? "当前分镜 · " + esc(shot.title || shot.order) : here ? "选择素材后添加到" + (canvas() ? "画布" : "对话") : "切回当前项目可引用到分镜"}</small>${gap}${wb("sZero", s.onlyZero ? "显示全部" : "仅看 0 镜") + wb("sDestroy", "永久删除所选") + btn("sClear", "清空选择", "", "plain")}${here ? btn("sApply", shot ? "引用到当前分镜" : "添加所选", "check", "purple") : ""}</div></section>`,
     true,
   );
   $("#sProject").onchange = (e) =>
@@ -155,8 +155,13 @@ function sGrid() {
           ].join(" "),
         ).includes(Catalog.norm(s.q)),
     );
+  const counts = new Map(
+    list.map(({ r }) => [r.file, usages(r.file).filter((h) => h.n).length]),
+  );
   grid.innerHTML =
     list
+      .filter(({ r }) => !s.onlyZero || !counts.get(r.file))
+      .sort((a, b) => counts.get(a.r.file) - counts.get(b.r.file))
       .slice(0, s.limit)
       .map(({ r, i }) => {
         const ix = s.picked.indexOf(r),
@@ -165,7 +170,7 @@ function sGrid() {
             s.p === P() &&
             canvas() &&
             selected()?.bindingsAI?.some((b) => recordAI(s.p, b) === r);
-        return `<article class="sTile ${ix >= 0 ? "sOn" : ""}"><button class="sPic" data-act="sPick" data-id="${i}">${f && !f.trash ? thumb(f.id) : "原件不可用"}${ix >= 0 ? "<b>" + (ix + 1) + "</b>" : ""}</button><div class="row"><strong class="clip" title="${esc(r.role_name)}">${esc(r.role_name)}</strong>${gap}${sq("sEdit", "pencil", i, "详情与版本")}</div><small class="clip ${r.unfiled ? "sMissing" : r.approval_status === "approved" ? "sLocked" : ""}">${esc([bound ? "已引用" : r.view_role || kindsAI[r.category], r.version_id, sStatus(r)].join(" · "))}</small><div class="row">${btn("sEdit", "详情 · " + usesOf(s.p, r).length + " 镜", "", "mini", i)}${gap}${r.unfiled ? btn("sEdit", "登记", "", "mini", i) : sStatus(r) === "待审核" ? btn("sLock", "审核", "", "soft mini", i) : btn("sVersion", "新版本", "", "mini", i)}</div></article>`;
+        return `<article class="sTile ${ix >= 0 ? "sOn" : ""}"><button class="sPic" data-act="sPick" data-id="${i}">${f && !f.trash ? thumb(f.id) : "原件不可用"}${ix >= 0 ? "<b>" + (ix + 1) + "</b>" : ""}</button><div class="row"><strong class="clip" title="${esc(r.role_name)}">${esc(r.role_name)}</strong>${gap}${sq("eraseOne", "trash", r.file, "永久删除") + sq("sEdit", "pencil", i, "详情与版本")}</div><small class="clip ${r.unfiled ? "sMissing" : r.approval_status === "approved" ? "sLocked" : ""}">${esc([bound ? "已引用" : r.view_role || kindsAI[r.category], r.version_id, sStatus(r)].join(" · "))}</small><div class="row">${btn("sEdit", "详情 · " + usesOf(s.p, r).length + " 镜", "", "mini", i)}${gap}${r.unfiled ? btn("sEdit", "登记", "", "mini", i) : sStatus(r) === "待审核" ? btn("sLock", "审核", "", "soft mini", i) : btn("sVersion", "新版本", "", "mini", i)}</div></article>`;
       })
       .join("") ||
     '<p class="hint">暂无匹配资产。可本地导入或从其他来源引用。</p>';
@@ -175,16 +180,6 @@ function sGrid() {
   if (b) {
     b.disabled = !s.picked.length;
     b.textContent = b.textContent.split(" (")[0] + " (" + s.picked.length + ")";
-  }
-  for (const video of grid.querySelectorAll("video")) {
-    video.preload = "auto";
-    video.addEventListener(
-      "loadedmetadata",
-      () => {
-        video.currentTime = Math.min(0.08, video.duration / 2);
-      },
-      { once: true },
-    );
   }
   icons();
 }
@@ -203,7 +198,7 @@ function sForm(r, extra = false) {
   shelf.form = { r, extra };
   show(
     extra ? "登记新版本" : r.unfiled ? "登记项目资产" : "资产详情",
-    `<div class="sForm"><div class="sView">${media(f.id, true)}</div>
+    `<div class="sForm"><div class="sView">${stillView(f.id)}</div>
  <small>${esc(f.name)} · ${esc(r.asset_id)} · ${esc(r.version_id)} · ${sStatus(r)}</small>
  <fieldset ${locked ? "disabled" : ""}><label>分类<select id="sfCat">${Object.entries(
    kindsAI,

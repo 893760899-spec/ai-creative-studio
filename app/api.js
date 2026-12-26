@@ -64,7 +64,8 @@ function payload(d, files, allowed = models[d.type]) {
     );
     check(
       ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"].includes(ratio) &&
-        (["720p", "1080p"].includes(resolution) ||
+        ((model === "seedance-2.6-flash" && resolution === "480p") ||
+          ["720p", "1080p"].includes(resolution) ||
           (!flash && resolution === "4k")),
       "画幅或分辨率不支持",
     );
@@ -76,6 +77,12 @@ function payload(d, files, allowed = models[d.type]) {
     });
     if (files.length)
       body.content = files.map((f, n) => {
+        if (f.file_id && /^[\w-]{1,160}$/.test(f.file_id))
+          return {
+            type: f.type + "_file",
+            role: require("./references").role(mode, f.type, n),
+            file_id: f.file_id,
+          };
         let type = f.type + "_url",
           role = require("./references").role(mode, f.type, n);
         check(
@@ -114,7 +121,7 @@ async function edits(fields, files, endpoint = base) {
   );
   return { data, contentType: req.headers.get("content-type") };
 }
-async function request(key, path, body, endpoint = base) {
+async function request(key, path, body, endpoint = base, signal) {
   const edit = path === "/images/edits";
 
   const options = {
@@ -133,6 +140,7 @@ async function request(key, path, body, endpoint = base) {
           : 30000,
     ),
   };
+  if (signal) options.signal = AbortSignal.any([signal, options.signal]);
   let r;
   try {
     r = await (path === "/models" ? fetch : require("./hosts").systemFetch)(
@@ -160,7 +168,18 @@ async function request(key, path, body, endpoint = base) {
       );
     }
   }
-  if (!r.ok)
+  if (!r.ok) {
+    const err = await r.text().catch(() => "");
+    if (
+      /sensitive|moderation|policy_violation|unsafe|审核|违规|content.filter/i.test(
+        err,
+      )
+    )
+      throw Error(
+        "HTTP " + r.status + " · 内容审核未通过，请检查人像授权、素材与提示词",
+      );
+    if (/insufficient|quota.exceeded|balance|余额不足/i.test(err))
+      throw Error("HTTP " + r.status + " · 余额或额度不足，请检查账户");
     throw Error(
       "HTTP " +
         r.status +
@@ -175,6 +194,7 @@ async function request(key, path, body, endpoint = base) {
           415: "不支持的图片格式",
         }[r.status] || "服务暂不可用"),
     );
+  }
   if (path.endsWith("/content")) {
     check(/^video\/mp4/i.test(r.headers.get("content-type")), "未返回 MP4");
     const b = Buffer.from(await r.arrayBuffer());

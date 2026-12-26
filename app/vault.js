@@ -12,7 +12,16 @@ function store(root, all, nativeImage) {
   fs.mkdirSync(cache, { recursive: true });
   function filename(f) {
     const leaf = onDisk(f);
-    ok(safeFile.test(leaf), "无效的媒体编号");
+    ok(
+      safeFile.test(leaf) ||
+        /^projects\/[\p{L}\p{N}_ -]{1,55}_[a-f0-9]{8}\/videos\/(?:\d+-|粗剪-)[\p{L}\p{N}_ -]{1,130}\.mp4$/u.test(
+          leaf,
+        ) ||
+        (/^(?:[a-f0-9-]{36}|public)\/[\w\u4e00-\u9fa5-]{1,40}\//i.test(leaf) &&
+          leaf.split("/").length === 3 &&
+          safeFile.test(leaf.split("/")[2])),
+      "无效的媒体编号",
+    );
     return path.join(root, leaf);
   }
   function identify(f, bytes) {
@@ -47,7 +56,7 @@ function store(root, all, nativeImage) {
   }
   function save(f, bytes) {
     const digest = hash(bytes),
-      old = existing(digest, bytes, f.ext);
+      old = f.blob ? null : existing(digest, bytes, f.ext);
     if (old) f.blob = onDisk(old);
     else fs.writeFileSync(filename(f), bytes, { flag: "wx" });
     f.created = Date.now();
@@ -309,9 +318,12 @@ function readSnapshot(folder, mime) {
   }
   for (const fav of ui.favorites || []) validateId(fav.id);
   ok(
-    ["chat", "canvas"].every((k) =>
-      ui.projects.some((p) => p.id === ui.current[k] && p.mode === k),
-    ),
+    (data.single &&
+      ui.projects.length === 1 &&
+      ui.projects[0].mode === "canvas") ||
+      ["chat", "canvas"].every((k) =>
+        ui.projects.some((p) => p.id === ui.current[k] && p.mode === k),
+      ),
     "项目清单缺失",
   );
   return data;
@@ -320,6 +332,7 @@ function readSnapshot(folder, mime) {
 function mergeState(current, incoming) {
   const { ui, assets, tasks } = current;
   const fresh =
+    !incoming.single &&
     !assets.length &&
     !tasks.length &&
     !ui.products?.length &&
@@ -389,7 +402,8 @@ function mergeState(current, incoming) {
     }
   }
   for (const p of copy.ui.projects) {
-    p.agent=false;delete p.plan;
+    p.agent = false;
+    delete p.plan;
     if (!fresh) p.name += " · 恢复";
     if (!["blocked", "private", "cosFirst"].includes(p.uploadPolicy))
       p.uploadPolicy = "unselected";

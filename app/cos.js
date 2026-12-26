@@ -36,29 +36,24 @@ module.exports = async (
     !/^[a-zA-Z0-9]+$/.test(c.id) ||
     !c.secret
   )
-    throw Error("请检查 COS 桶名、地域与密钥");
+    throw Error("腾讯云 COS · 上传失败 · E_CONFIG 请检查 COS 桶名、地域与密钥");
   const path = "/ai-studio/" + crypto.randomUUID() + "." + ext;
-  const options = {
+  const options = () => ({
     redirect: "error",
-    signal: AbortSignal.timeout(
-      Math.min(
-        120000,
-        12000 + Math.max(0, Math.ceil(data.length / 1048576) - 1) * 1600,
-      ),
-    ),
-  };
+    signal: AbortSignal.timeout(require("./hosts").timeoutMs(data.length)),
+  });
   const url = sign(c, path, "get");
   let step = "上传";
   try {
     const put = await send(sign(c, path, "put"), {
-      ...options,
+      ...options(),
       method: "PUT",
       body: data,
       headers: { "Content-Type": type },
     });
     if (!put.ok) throw put.status;
-    step = "回读校验";
-    const res = await send(url, options);
+    step = "验证 · 回读校验";
+    const res = await send(url, options());
     if (!res.ok) throw res.status;
     if (!Buffer.from(await res.arrayBuffer()).equals(data)) throw 0;
     return {
@@ -72,7 +67,7 @@ module.exports = async (
       typeof e === "number"
         ? e
           ? "HTTP " + e
-          : "内容不匹配"
+          : "E_CONTENT_MISMATCH 内容不匹配"
         : require("./hosts").reason(e);
     throw Error(
       "腾讯云 COS · " + step + "失败 · " + reason + "。请检查地域、权限和网络",

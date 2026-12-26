@@ -10,14 +10,14 @@ build({
     electronDist:
       path.dirname(require.resolve("electron/package.json")) + "/dist",
     npmRebuild: false,
-    files: ["app/**/*", "package.json"],
+    files: ["app/**/*","skills/**/*", "package.json"],
     asar: true,
-    directories: { output: "setup168" },
+    directories: { output: "setup182" },
     win: {
       icon: "app/icon.ico",
       signAndEditExecutable: false,
       executableName: "AICreativeStudio",
-      artifactName: "AICreativeStudio-Setup-1.6.8.exe",
+      artifactName: "AICreativeStudio-Setup-1.8.2.exe",
     },
     nsis: {
       include: "drive.nsh",
@@ -59,8 +59,8 @@ build({
             InternalName: "AICreativeStudio",
           },
         );
-        v.setFileVersion(1, 6, 8, 0);
-        v.setProductVersion(1, 6, 8, 0);
+        v.setFileVersion(1, 8, 2, 0);
+        v.setProductVersion(1, 8, 2, 0);
         v.outputToResourceEntries(r.entries);
       }
       r.outputResource(pe);

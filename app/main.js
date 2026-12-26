@@ -119,6 +119,15 @@ const enabled = () =>
   );
 const allowed = (f) =>
   enabled().some((s) => s.name === (f.site || "tmpfiles.org"));
+function rememberOutputs(pid, base, files) {
+  const k = "outputs." + pid;
+  const items = files.map((file) => {
+    const s = fs.statSync(file);
+    return { base, file, time: s.mtimeMs, size: s.size };
+  });
+  put(k, [...get(k, []), ...items]);
+}
+const exporting = new Set();
 function complete(t) {
   const f = getAsset(t.result),
     dir = get("dirs", {})[f.type];
@@ -127,15 +136,24 @@ function complete(t) {
   put("assets", assets);
   if (dir && require("./storage").allowed(dir)) {
     try {
-      const dest = path.join(dir, "Studio-" + t.id + "." + f.ext);
+      const dest =
+        f.type === "video"
+          ? path.join(
+              projectDir(t.project, "videos", dir),
+              path.basename(filename(f)),
+            )
+          : path.join(dir, "Studio-" + t.id + "." + f.ext);
+      if (dest === filename(f)) return update(t, "已完成");
       fs.copyFileSync(filename(f), dest, fs.constants.COPYFILE_EXCL);
       t.saved = dest;
+      if (f.type === "video") rememberOutputs(t.project, dir, [dest]);
     } catch {
       t.notice = "自定义目录保存失败，作品仍保存在素材库，可手动下载";
     }
   }
   update(t, "已完成");
 }
+const controllers = new Map();
 const busy = new Set(),
   getAsset = (k) => assets.find((f) => f.id === k);
 const get = (k, v) =>
@@ -151,7 +169,13 @@ const notify = () => {
   if (win && !win.isDestroyed()) win.webContents.send("change");
 };
 const update = (t, status, error = "") => {
-  Object.assign(t, { status, error, modified: Date.now() });
+  if (t.cancelled && status !== "已取消") return;
+  Object.assign(t, {
+    status,
+    error: status === "准备素材" ? "" : error,
+    transferStep: status === "准备素材" ? error : "",
+    modified: Date.now(),
+  });
   put("tasks", tasks);
   notify();
 };
@@ -162,6 +186,7 @@ const cloudUpload = (...args) =>
     ...args,
   );
 const info = () => ({
+  options: get("options", {}),
   cos: !!cloud(),
   assets,
   dirs: get("dirs", {}),
@@ -193,7 +218,37 @@ const mime = {
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
 };
-function add(name, ext, bytes) {
+function safePart(x) {
+  return (
+    String(x || "")
+      .replace(/[^\p{L}\p{N}_ -]/gu, "_")
+      .trim()
+      .slice(0, 45)
+      .trim() || "未命名"
+  );
+}
+function projectDir(pid, kind, base = root) {
+  const p = get("ui", {}).projects?.find((x) => x.id === pid);
+  check(p && /^[a-f0-9-]{36}$/i.test(pid), "项目不存在");
+  const folders = get("projectFolders", {});
+  if (!folders[pid]) {
+    const name = safePart(p.name);
+    let candidate = name + "_" + pid.slice(0, 8);
+    if (Object.values(folders).includes(candidate))
+      candidate = name.slice(0, 40) + "_" + pid.slice(-8);
+    check(
+      !Object.values(folders).includes(candidate),
+      "项目目录重名，请先更改项目名",
+    );
+    folders[pid] = candidate;
+    put("projectFolders", folders);
+  }
+  check(/^[\p{L}\p{N}_ -]{1,55}$/u.test(folders[pid]), "项目路径无效");
+  const dir = path.join(base, "projects", folders[pid], kind);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+function add(name, ext, bytes, project, category, stem) {
   const f = { id: id(), name, ext, type: mime[ext].split("/")[0] };
   if (f.type === "image")
     check(
@@ -204,6 +259,26 @@ function add(name, ext, bytes) {
           bytes.toString("ascii", 8, 12) === "WEBP"),
       "图片无法读取",
     );
+  const ui = get("ui", {});
+  project ??= ui.current?.[ui.mode] || "public";
+  check(/^(public|[a-f0-9-]{36})$/i.test(project), "项目编号无效");
+  category = String(category || f.type)
+    .replace(/[^\w\u4e00-\u9fa5-]/g, "_")
+    .slice(0, 40);
+  f.blob = project + "/" + category + "/" + f.id + "." + ext;
+  if (stem && ext === "mp4") {
+    const dir = projectDir(project, "videos");
+    let file = stem + ".mp4",
+      j = 1;
+    while (fs.existsSync(path.join(dir, file)))
+      file = stem + "_" + ++j + ".mp4";
+    f.blob = path
+      .relative(root, path.join(dir, file))
+      .split(path.sep)
+      .join("/");
+  }
+  f.project = project;
+  fs.mkdirSync(path.dirname(filename(f)), { recursive: true });
   media.save(f, bytes);
   assets.unshift(f);
   put("assets", assets);
@@ -230,8 +305,7 @@ function destination(project, type, hasFiles) {
     "本项目禁止上传素材。可移除参考，或在项目栏修改上传方式",
   );
   if (type === "image") return { kind: "direct" };
-  if (policy === "cosFirst") {
-    check(cloud(), "本项目选择了腾讯云优先，请先配置 COS，或主动选择临时站点");
+  if (policy === "cosFirst" && cloud()) {
     const sites = enabled().map(hosts.label);
     return sites.length ? { kind: "cosFirst", sites } : { kind: "private" };
   }
@@ -239,7 +313,10 @@ function destination(project, type, hasFiles) {
     check(cloud(), "本项目仅允许腾讯云 COS。请重新配置 COS，不会转到公开站点");
     return { kind: "private" };
   }
-  check(policy === "public", "请先在项目栏选择参考素材的上传方式");
+  check(
+    policy === "public" || policy === "cosFirst",
+    "请先在项目栏选择参考素材的上传方式",
+  );
   const sites = enabled();
   check(
     sites.length,
@@ -273,8 +350,13 @@ function prepare({ project, node, d }) {
   check(!editingService, "请等待站点设置完成");
   check(
     !sending &&
-      !tasks.some((t) =>
-        ["准备素材", "准备提交", "正在提交"].includes(t.status),
+      !tasks.some(
+        (t) =>
+          t.project === project &&
+          t.node === node &&
+          activeTask(t) &&
+          t.d.prompt === d.prompt &&
+          t.d.resolution === d.resolution,
       ),
     "上一任务正在提交，请稍后再试",
   );
@@ -381,7 +463,7 @@ function networkError(e) {
 }
 function reportFor(t) {
   return [
-    "AI Creative Studio 1.6.8",
+    "AI Creative Studio 1.8.2",
     t.d.type === "video" ? "视频" : "图片",
     t.status,
     "阶段 " + (t.phase || "未记录"),
@@ -435,7 +517,9 @@ async function publish(f, t, index, channel) {
     } catch (err) {
       reason = String(err.message || "").startsWith("腾讯云 COS · ")
         ? message(err).split("。")[0]
-        : "腾讯云 COS · 凭据或配置不可用";
+        : "腾讯云 COS · 上传失败 · E_CONFIG 凭据或配置不可用";
+      if (!/上传失败|回读校验失败/.test(reason) || /E_CONFIG/.test(reason))
+        throw Error(reason + "。请检查 COS 配置");
       if (channel !== "cosFirst" || !allowedSites.length)
         throw Error(reason + "。仅允许 COS，未转到公开站点");
       record(reason + "，改用临时站点");
@@ -446,6 +530,14 @@ async function publish(f, t, index, channel) {
     }
   }
   let result;
+  check(!t?.cancelled, "任务已取消");
+  if (t)
+    check(
+      destination(t.project, t.d.type, true).kind === channel &&
+        (!t.uploadSites ||
+          t.uploadSites === JSON.stringify(enabled().map((s) => s.name))),
+      "上传设置已变化，请重新确认",
+    );
   try {
     result = await hosts.upload(
       data,
@@ -490,11 +582,23 @@ function message(e) {
     .slice(0, 500);
 }
 async function run(t) {
-  if (busy.has(t.id)) return;
+  if (busy.has(t.id) || t.cancelled) return;
+  if (!t.remote && t.d.type === "video" && !t.started) {
+    if (
+      tasks.filter(
+        (x) => activeTask(x) && x.d.type === "video" && (x.started || x.remote),
+      ).length >= (get("options", {}).limit || 2)
+    )
+      return;
+    t.started = Date.now();
+  }
   busy.add(t.id);
+  const ctl = new AbortController();
+  controllers.set(t.id, ctl);
   let stage = "prepare";
   let since = Date.now();
   const phase = (name, what) => {
+    if (t.cancelled) throw Error("已取消");
     stage = name;
     t.phase = what;
     since = Date.now();
@@ -526,8 +630,15 @@ async function run(t) {
       if (d.type === "video") {
         for (const [i, f] of files.entries()) {
           const index = i + 1 + "/" + files.length;
-          phase("upload", "参考上传 " + index);
-          files[i] = (await publish(f, t, index, t.channel)) || f;
+          check(
+            destination(t.project, d.type, true).kind === t.channel &&
+              (!t.uploadSites ||
+                t.uploadSites === JSON.stringify(enabled().map((s) => s.name))),
+            "上传设置已变化，请重新确认",
+          );
+          phase("upload", "上传参考 " + index);
+          update(t, "准备素材");
+          files[i] = await uploadOnce(f, t, index, k, provider.base);
         }
         phase("prepare", "直链检查");
         check(
@@ -567,6 +678,7 @@ async function run(t) {
           : [];
       if (!t.remote) {
         phase("submit", "生成提交");
+        t.submitted = Date.now();
         update(t, "正在提交");
       }
       const r = adapted
@@ -580,6 +692,7 @@ async function run(t) {
                 : "/videos",
             body,
             provider.base,
+            ctl.signal,
           );
       if (d.type === "image") {
         phase("save", "图片保存");
@@ -592,6 +705,8 @@ async function run(t) {
           "生成图片 · " + t.id.slice(0, 6),
           b[0] === 255 ? "jpg" : b[0] === 137 ? "png" : "webp",
           b,
+          t.project,
+          d.classify?.category || "生成图片",
         );
         return complete(t);
       }
@@ -602,7 +717,13 @@ async function run(t) {
     phase("query", "进度查询");
     const route = "/videos/" + t.remote;
     if (!t.ready) {
-      const r = await api.request(k, route, undefined, provider.base);
+      const r = await api.request(
+        k,
+        route,
+        undefined,
+        provider.base,
+        ctl.signal,
+      );
       if (
         typeof r.progress === "number" &&
         r.progress >= 0 &&
@@ -610,7 +731,12 @@ async function run(t) {
       )
         t.progress = r.progress;
       if (r.status === "failed")
-        return update(t, "生成失败", "服务端判定失败，请核对平台记录");
+        return update(
+          t,
+          "生成失败",
+          production.reason(r.error?.message || r.error || r.message),
+        );
+      if (t.cancelled) return;
       if (["in_progress", "queued"].includes(r.status)) {
         update(t, r.status === "queued" ? "排队中" : "生成中");
         setTimeout(() => run(t), 8000);
@@ -627,19 +753,56 @@ async function run(t) {
       route + "/content",
       undefined,
       provider.base,
+      ctl.signal,
     );
     phase("download", "成片保存");
-    t.result = add("生成视频 · " + t.id.slice(0, 6), "mp4", data);
+    const shot = get("ui", {})
+      .projects.find((p) => p.id === t.project)
+      ?.nodes.find((n) => n.id === t.node);
+    t.version =
+      1 +
+      Math.max(
+        0,
+        ...tasks
+          .filter(
+            (x) =>
+              x.node === t.node &&
+              x.project === t.project &&
+              (x.result || x.version),
+          )
+          .map((x, i) => x.version || i + 1),
+      );
+    t.result = add(
+      (shot?.title || "镜" + String(shot?.order || 1).padStart(2, "0")) +
+        " · " +
+        d.resolution +
+        " · v" +
+        t.version,
+      "mp4",
+      data,
+      t.project,
+      "成品",
+      String(shot?.order || 1).padStart(2, "0") +
+        "-" +
+        safePart(shot?.title || "镜头") +
+        "_" +
+        safePart(d.resolution) +
+        "_v" +
+        t.version,
+    );
     complete(t);
   } catch (e) {
-    const state = {
-      prepare: "准备失败",
-      upload: "准备失败",
-      save: "待核对",
-      submit: "待核对",
-      query: "待查询",
-      download: "下载中断",
-    }[stage];
+    const state =
+      stage === "submit" && /^HTTP (400|402|403|429) /.test(e.message)
+        ? "生成失败"
+        : {
+            prepare: "准备失败",
+            upload: "准备失败",
+            save: "待核对",
+            submit: "待核对",
+            query: "待查询",
+            download: "下载中断",
+          }[stage];
     t.elapsedMs = Date.now() - since;
     t.fault =
       String(hosts.reason(e)).match(
@@ -650,11 +813,13 @@ async function run(t) {
       )?.[0] ||
       "未分类";
     const tip =
-      state === "待核对"
-        ? "。请先核对账单与任务，切勿直接重发"
-        : state === "准备失败"
-          ? "。未提交生成"
-          : "。可继续查询或下载，无需重新生成";
+      state === "生成失败"
+        ? "。请核对参数或账户后重试"
+        : state === "待核对"
+          ? "。请先核对账单与任务，切勿直接重发"
+          : state === "准备失败"
+            ? "。未提交生成"
+            : "。可继续查询或下载，无需重新生成";
     update(
       t,
       state,
@@ -666,7 +831,9 @@ async function run(t) {
         tip,
     );
   } finally {
+    controllers.delete(t.id);
     busy.delete(t.id);
+    setImmediate(pump);
   }
 }
 async function approve(route) {
@@ -699,7 +866,229 @@ const titleColors = (light) => ({
   symbolColor: light ? "#343349" : "#eeeeef",
   height: 62,
 });
+const production = require("./production");
+
+const uploadOnce = production.uploader({ get, put, publish, filename, mime });
+function pump() {
+  for (const t of tasks)
+    if (
+      t.d.type === "video" &&
+      !t.started &&
+      !t.remote &&
+      ["准备提交", "准备素材"].includes(t.status)
+    )
+      run(t);
+}
 const ops = {
+  relocateCover: async (key) => {
+    const f = getAsset(key);
+    check(f && !f.trash && f.hash, "缺少原始文件校验信息，请重新导入");
+    const dest = filename(f);
+    if (!fs.existsSync(dest)) {
+      const pick = await dialog.showOpenDialog(win, {
+        title: "重新定位相同原件",
+        properties: ["openFile"],
+        filters: [{ name: f.type, extensions: [f.ext] }],
+      });
+      if (pick.canceled) return;
+      const src = pick.filePaths[0],
+        expected = f.hash;
+      check((await fs.promises.stat(src)).size === f.bytes, "文件大小不符");
+      const bytes = await fs.promises.readFile(src);
+      check(
+        getAsset(key) === f && vault.hash(bytes) === expected,
+        "不是原文件，已取消恢复",
+      );
+      await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+      await fs.promises.writeFile(dest, bytes, { flag: "wx" });
+    }
+    check(
+      vault.hash(await fs.promises.readFile(dest)) === f.hash,
+      "本地原件校验失败",
+    );
+    for (const x of assets)
+      if (filename(x) === dest && x.hash === f.hash) delete x.missing;
+    put("assets", assets);
+    return info();
+  },
+  options: (o) => {
+    check(
+      Number.isInteger(o.limit) && o.limit >= 1 && o.limit <= 8,
+      "并发应为 1–8",
+    );
+    put("options", { limit: o.limit });
+    pump();
+    return info();
+  },
+  cancel: (k) => {
+    const t = tasks.find((x) => x.id === k);
+    check(t && activeTask(t), "任务已结束");
+    t.cancelled = true;
+    controllers.get(t.id)?.abort();
+    update(t, "已取消", "已停止本地任务，已提交的上游请求仍可能计费");
+    pump();
+  },
+  probe: (ids) =>
+    ids.map((k) => production.probe(filename(getAsset(k)), getAsset(k))),
+  frame: async (a) =>
+    add(
+      "衔接帧",
+      "png",
+      await production.frame(filename(getAsset(a.file)), a.time),
+      a.project,
+      "衔接帧",
+    ),
+  compress: async (a) =>
+    add(
+      "轻量副本",
+      "mp4",
+      await production.compress(filename(getAsset(a.file)), root),
+      a.project,
+      "video",
+    ),
+  publicCopy: (k) => {
+    const f = getAsset(k);
+    return add(f.name, f.ext, fs.readFileSync(filename(f)), "public");
+  },
+  openVideos: (pid) =>
+    require("electron").shell.openPath(projectDir(pid, "videos")),
+  openExports: (pid) =>
+    require("electron").shell.openPath(
+      get("lastExport." + pid, projectDir(pid, "exports")),
+    ),
+  rough: async (pid) => {
+    check(!exporting.has(pid), "正在导出");
+    exporting.add(pid);
+    try {
+      const p = get("ui", {}).projects.find((p) => p.id === pid);
+      const file = await production.rough(
+        production.ordered(p, tasks, getAsset, filename),
+        projectDir(pid, "exports"),
+      );
+      put("lastExport." + pid, path.dirname(file));
+      return add(
+        "粗剪预览",
+        "mp4",
+        fs.readFileSync(file),
+        pid,
+        "粗剪",
+        path.basename(file, ".mp4"),
+      );
+    } finally {
+      exporting.delete(pid);
+    }
+  },
+  zip: async (a) => {
+    check(!busy.size && !tasks.some(activeTask), "请等待任务完成");
+    copying = true;
+    try {
+      const out = await production.zip(a, usageSnapshot(), {
+        dialog,
+        win,
+        vault,
+        media,
+        root,
+        mime,
+        transact,
+      });
+      if (out?.ui) {
+        tasks = out.tasks;
+        assets = out.assets;
+        return ops.init();
+      }
+      return out;
+    } finally {
+      copying = false;
+    }
+  },
+  deleteProject: ({ pid, permanent, replacement }) => {
+    const ui = get("ui", {}),
+      p = ui.projects.find((o) => o.id === pid);
+    check(p && typeof permanent === "boolean", "项目不存在或确认无效");
+    check(
+      !exporting.has(pid) &&
+        !sending &&
+        !tasks.some(
+          (t) => t.project === pid && (busy.has(t.id) || activeTask(t)),
+        ),
+      "该项目仍有生成或导出任务，请先停止或等待完成",
+    );
+    const next = {
+      ...ui,
+      projects: ui.projects.filter((x) => x.id !== pid),
+      current: { ...ui.current },
+    };
+    if (next.current[p.mode] === pid) {
+      let other = next.projects.find((x) => x.mode === p.mode);
+      if (!other) {
+        check(
+          replacement?.mode === p.mode &&
+            replacement.id !== pid &&
+            !ui.projects.some((x) => x.id === replacement.id) &&
+            !replacement.nodes.length,
+          "新建空项目失败",
+        );
+        next.projects.push((other = replacement));
+      }
+      next.current[p.mode] = other.id;
+    }
+    let report = {};
+    if (permanent)
+      report = require("./project-cleanup")({
+        pid,
+        ui,
+        assets,
+        tasks,
+        folders: get("projectFolders", {}),
+        root,
+        filename,
+        outputs: get("outputs." + pid, []),
+        lastExport: get("lastExport." + pid, ""),
+        videoRoot: get("dirs", {}).video,
+        commit: (fields) => {
+          if (next.usage) {
+            const keep = new Set(fields.assets.map((f) => f.id));
+            next.usage = Object.fromEntries(
+              Object.entries(next.usage).filter(([k]) => keep.has(k)),
+            );
+          }
+          transact({ ...fields, ui: next });
+          assets = fields.assets;
+          tasks = fields.tasks;
+        },
+      });
+    else put("ui", next);
+    pendingReview = null;
+    return { report, db: ops.init() };
+  },
+  erase: ({ ids, ui }) => {
+    const gone = assets.filter((f) => ids.includes(f.id));
+    check(
+      !tasks.some(
+        (t) =>
+          (activeTask(t) || busy.has(t.id)) &&
+          t.d.refs.some((k) => ids.includes(k)),
+      ),
+      "任务正在使用此素材",
+    );
+    const rest = assets.filter((f) => !ids.includes(f.id));
+    const jobs = tasks.map((t) => {
+      if (activeTask(t) || busy.has(t.id)) return t;
+      let x = structuredClone(t);
+      if (ids.includes(x.result)) {
+        delete x.result;
+        x.notice = "成品已永久删除";
+      }
+      production.unlinkDraft(x.d, ids);
+      return x;
+    });
+    production.retire(gone, rest, filename, root, () =>
+      transact({ assets: rest, tasks: jobs, ui, uploads: {} }),
+    );
+    assets = rest;
+    tasks = jobs;
+    return info();
+  },
   libraryThumbnail: async (id) => {
     const f = getAsset(id);
     check(
@@ -852,57 +1241,34 @@ const ops = {
     return info();
   },
   batch: async (pid) => {
-    const p = get("ui", {}).projects?.find(
-      (p) => p.id === pid && p.mode === "canvas",
-    );
-    check(p, "找不到画布");
-    const r = await dialog.showOpenDialog(win, {
-      properties: ["openDirectory", "createDirectory"],
-    });
-    if (r.canceled) return;
-    let count = 0;
-    const name = p.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 55);
-    for (const n of p.nodes
-      .filter((n) => n.d && n.adopt)
-      .sort((a, b) => a.order - b.order)) {
-      const list = [
-        ...tasks.filter((t) => t.id === n.origin),
-        ...tasks.filter((t) => t.node === n.id && t.project === p.id),
-      ];
-      const t = list.find((t) => t.id === n.adopt && t.result);
-      if (!t) continue;
-      const f = getAsset(t.result),
-        d = t.d;
-      const param =
-        d.type === "image"
-          ? d.size || "auto"
-          : d.ratio.replace(":", "x") +
-            "_" +
-            (d.seconds < 0 ? "auto" : d.seconds + "s");
-      const stem =
-        name +
-        "_镜头" +
-        String(n.order).padStart(2, "0") +
-        "_V" +
-        String(list.indexOf(t) + 1).padStart(2, "0") +
-        "_" +
-        param.replace(/[^a-z0-9_]/gi, "");
-      for (let i = 0; ; i++) {
-        const dest = path.join(
-          r.filePaths[0],
-          stem + (i ? "_" + i : "") + "." + f.ext,
+    check(!exporting.has(pid), "正在导出");
+    exporting.add(pid);
+    try {
+      const p = get("ui", {}).projects?.find(
+        (p) => p.id === pid && p.mode === "canvas",
+      );
+      check(p, "找不到画布");
+      const r = await dialog.showOpenDialog(win, {
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (r.canceled) return;
+      const dir = fs.mkdtempSync(
+        path.join(projectDir(pid, "exports", r.filePaths[0]), "采用版-"),
+      );
+      put("lastExport." + pid, dir);
+      const written = [];
+      try {
+        return production.exportShots(
+          production.ordered(p, tasks, getAsset, filename),
+          dir,
+          written,
         );
-        try {
-          fs.copyFileSync(filename(f), dest, fs.constants.COPYFILE_EXCL);
-          count++;
-          break;
-        } catch (e) {
-          if (e.code !== "EEXIST" || i >= 999)
-            throw Error("导出中断，已保存 " + count + " 份，请检查目录与空间");
-        }
+      } finally {
+        rememberOutputs(pid, r.filePaths[0], written);
       }
+    } finally {
+      exporting.delete(pid);
     }
-    return count;
   },
 
   providers: (names) => {
@@ -932,7 +1298,7 @@ const ops = {
     return info();
   },
   ingest: (items) =>
-    items.map(({ name, bytes }) => {
+    items.map(({ name, bytes, project, category }) => {
       const ext = path.extname(name).slice(1).toLowerCase();
       check(
         Object.hasOwn(mime, ext) &&
@@ -941,15 +1307,18 @@ const ops = {
           bytes.length <= 100000000,
         "请选择 100 MB 以内的支持格式",
       );
-      return add(path.basename(name), ext, Buffer.from(bytes));
+      return add(
+        path.basename(name),
+        ext,
+        Buffer.from(bytes),
+        project,
+        category,
+      );
     }),
   diagnose: async (project) => {
     const policy = projectPolicy(project);
     check(policy !== "blocked", "本项目禁止上传，请先更改项目上传方式");
-    check(
-      !["private", "cosFirst"].includes(policy) || cloud(),
-      "请先配置腾讯云 COS",
-    );
+    check(policy !== "private" || cloud(), "请先配置腾讯云 COS");
     check(policy !== "unselected", "请先在项目栏选择上传方式");
     if (cloud() && policy !== "public") {
       if (
@@ -1072,6 +1441,18 @@ const ops = {
     const ids = [];
     for (const file of r.filePaths) {
       const ext = path.extname(file).slice(1).toLowerCase();
+      if (["mp4", "mov"].includes(ext) && fs.statSync(file).size > 100000000) {
+        const r = await studioMessage(win, {
+          message: "视频超过 100 MB，生成轻量副本？",
+          detail: "保留原件，仅使用前 30 秒。",
+          buttons: ["跳过", "压缩导入"],
+        });
+        if (r.response === 1)
+          ids.push(
+            add("轻量副本", "mp4", await production.compress(file, root)),
+          );
+        continue;
+      }
       check(
         Object.hasOwn(mime, ext) && fs.statSync(file).size <= 100000000,
         "请选择 100 MB 以内的支持格式",
@@ -1180,6 +1561,12 @@ const ops = {
       "请先确认本次生成",
     );
     const { review, stamp, count, stamps } = prepare({ d, project, node });
+    if (d.refs.length)
+      for (const k of d.refs) {
+        const f = getAsset(k),
+          report = production.probe(filename(f), f);
+        check(!report.issues.length, f.name + " · " + report.issues.join("、"));
+      }
     check(stamp === previous.stamp, "参考、费用或上传配置已更改，请重新确认");
     if (operation)
       check(!tasks.some((t) => t.operation === operation), "该审批已经提交");
@@ -1195,7 +1582,10 @@ const ops = {
         approval,
         account: config[d.type].account,
         profile: config[d.type].profiles?.[d.model],
+        queueVersion: 1,
         channel: review.route.kind,
+        uploadSites: JSON.stringify(enabled().map((s) => s.name)),
+
         providerId: review.service.id,
         providerBase: review.service.base,
         providerName: review.service.name,
@@ -1252,8 +1642,9 @@ const ops = {
   },
 };
 protocol.registerSchemesAsPrivileged([
+  { scheme: "aistudio", privileges: { standard: true, secure: true } },
   {
-    scheme: "aistudio",
+    scheme: "aimedia",
     privileges: {
       standard: true,
       secure: true,
@@ -1300,13 +1691,13 @@ else
       app.getPath("userData"),
       get("ui", null),
     );
-    // One-time, credential-free rollback copy before the first 1.6.8 write.
+    // One-time, credential-free rollback copy before the first 1.8.2 write.
     const oldUI = get("ui", null);
     const backup = path.join(
       app.getPath("userData"),
-      "backup-before-1.6.8.json",
+      "backup-before-1.8.2.json",
     );
-    if (oldUI && oldUI.reviewVersion !== "1.6.8" && !fs.existsSync(backup)) {
+    if (oldUI && oldUI.reviewVersion !== "1.8.2" && !fs.existsSync(backup)) {
       const copy = {
         ui: oldUI,
         assets: get("assets", []),
@@ -1329,6 +1720,10 @@ else
       runningAt,
     );
     refreshConfig();
+    for (const f of assets) {
+      if (!fs.existsSync(filename(f))) f.missing = true;
+      else if (f.missing) delete f.missing;
+    }
     for (const f of assets)
       if (!f.hash) {
         try {
@@ -1340,7 +1735,8 @@ else
 
     for (const f of assets) if (f.until < Date.now()) delete f.url;
     put("assets", assets);
-    protocol.handle("aistudio", (req) => {
+    protocol.handle("aistudio", require("./covers")(root, getAsset, filename));
+    protocol.handle("aimedia", (req) => {
       const f = getAsset(new URL(req.url).pathname.slice(1));
       if (!f) return new Response("", { status: 404 });
       let file = filename(f);
@@ -1369,7 +1765,8 @@ else
         return { error: message(err) };
       }
     });
-    const light = get("ui", null)?.light !== false;
+    const light =
+      get("ui", null)?.cinemaTheme && get("ui", null)?.light === true;
     require("electron").nativeTheme.themeSource = light ? "light" : "dark";
     win = new BrowserWindow({
       titleBarStyle: "hidden",
@@ -1401,6 +1798,17 @@ else
       win.focus();
     });
     for (const t of tasks) {
+      if (
+        !t.remote &&
+        t.d.type === "video" &&
+        !t.started &&
+        t.approval &&
+        t.queueVersion === 1 &&
+        ["准备素材", "准备提交"].includes(t.status)
+      ) {
+        run(t);
+        continue;
+      }
       if (["准备素材", "准备提交"].includes(t.status) && t.channel)
         update(
           t,
@@ -1409,7 +1817,13 @@ else
         );
       else if (["准备素材", "准备提交", "正在提交"].includes(t.status))
         update(t, "待核对", "上次操作中断，请先核对账单，不会自动重发");
-      if (["排队中", "生成中", "下载中"].includes(t.status) && t.remote) {
+      if (
+        ["排队中", "生成中", "下载中", "待查询", "下载中断"].includes(
+          t.status,
+        ) &&
+        t.remote &&
+        !t.cancelled
+      ) {
         if (services.find(t.providerId || "original")?.keys[t.d.type]) run(t);
         else update(t, "待查询");
       }

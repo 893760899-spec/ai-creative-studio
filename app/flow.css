@@ -166,3 +166,21 @@ body .inspector textarea.flowCovered {
   border-radius: 5px;
   background: #8881;
 }
+
+.promptViewport {
+  display: flow-root;
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  overflow: clip;
+  isolation: isolate;
+}
+.promptViewport > .flowText {
+  margin: 0;
+  border: none;
+  text-align: start;
+  color: var(--text-primary, var(--pm-ink, inherit));
+}
+.promptViewport > .flowText::after {
+  content: "\200b";
+}

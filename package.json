@@ -1,7 +1,7 @@
 {
   "name": "ai-creative-studio",
   "productName": "AI Creative Studio",
-  "version": "1.6.8",
+  "version": "1.8.2",
   "description": "AI Creative Studio",
   "author": "AI Creative Studio",
   "main": "app/main.js",
@@ -9,7 +9,7 @@
     "start": "electron .",
     "build": "node build.cjs",
     "installer": "node setup.cjs",
-    "test": "node --test test-agent.cjs test-flow.cjs test-platform.cjs test-references.cjs test-upgrade.cjs"
+    "test": "node --test test-agent.cjs test-flow.cjs test-platform.cjs test-references.cjs test-upgrade.cjs test-production.cjs test-bridge.cjs test-routing.cjs test-cleanup.cjs"
   },
   "devDependencies": {
     "electron": "43.8.9",
@@ -17,3 +17,4 @@
     "resedit": "1.7.2"
   }
 }
+

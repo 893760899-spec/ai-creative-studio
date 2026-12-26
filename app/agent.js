@@ -199,15 +199,13 @@ function invalidateAI(p, n) {
       next.dep.result_version_id !== n.adopt
     ) {
       next.stale = true;
+      next.previousAdopt = next.adopt;
       next.adopt = null;
       invalidateAI(p, next);
     }
 }
 function editAI(p, n, a) {
-  if (n.adopt) {
-    n.adopt = null;
-    invalidateAI(p, n);
-  }
+  // Draft edits preserve the manually adopted version.
   n.managed = true;
   n.original ??= n.d.prompt;
   if (a.name) n.title = strAI(a.name).slice(0, 48);
@@ -241,6 +239,8 @@ function editAI(p, n, a) {
       }
     need(!n.d.shape || /^(auto|\d{1,2}:\d{1,2})$/.test(n.d.shape), "画幅无效");
   }
+  if (a.category && n.d.type === "image") setClassification(n, a);
+  if (a.voiceover != null) n.voiceover = String(a.voiceover).slice(0, 3000);
   if (a.refs)
     n.bindingsAI = a.refs
       .map((r) => ({
@@ -306,6 +306,157 @@ function layoutAI(p) {
   flowSync(p);
   flowLayout(p);
 }
+function summaryProject(p, jobs) {
+  const amounts = {},
+    latest = new Map(),
+    counts = new Map();
+  let total = 0,
+    unknown = 0,
+    attempts = 0;
+  for (const t of jobs) {
+    if (t.node) {
+      latest.set(t.node, t);
+      if (t.result) counts.set(t.node, (counts.get(t.node) || 0) + 1);
+    }
+    if (!t.remote && !t.result && !t.submitted) continue;
+    attempts++;
+    const k = t.d.type === "image" ? "image" : t.d.resolution,
+      rate = Number(t.d.estimate?.match(/¥([\d.]+)/)?.[1]) / (t.d.count || 1);
+    if (!Number.isFinite(rate)) {
+      unknown++;
+      continue;
+    }
+    total += rate;
+    amounts[k] = (amounts[k] || 0) + rate;
+  }
+  const rows = inventory(p),
+    shots = shotsOf(p),
+    uses = new Map();
+  for (const n of shots)
+    for (const k of new Set(n.d.refs)) uses.set(k, (uses.get(k) || 0) + 1);
+  return {
+    assets: rows.map((r) => ({
+      asset_id: r.asset_id,
+      version_id: r.version_id,
+      file_id: r.file,
+      category: r.category,
+      name: r.role_name,
+      alias: r.alias,
+      reference_count: uses.get(r.file) || 0,
+      locked: r.approval_status === "approved",
+      missing: !asset(r.file) || !!asset(r.file).missing,
+    })),
+    shots: shots.map((n) => {
+      const t = latest.get(n.id);
+      return {
+        shot_id: shotId(n),
+        node_id: n.id,
+        name: shotTitle(n),
+        status: n.stale ? "待复核" : t?.status || "草稿",
+        versions: counts.get(n.id) || 0,
+        version: t?.version,
+        adopted: n.adopt || null,
+        resolution: n.d.resolution,
+        last_resolution: t?.d.resolution,
+        error: t?.error || null,
+      };
+    }),
+    cost: {
+      currency: "CNY",
+      attempts,
+      estimated: +total.toFixed(4),
+      by_resolution: Object.fromEntries(
+        Object.entries(amounts).map(([k, v]) => [k, +v.toFixed(4)]),
+      ),
+      unpriced: unknown,
+    },
+  };
+}
+function canvasOp(p, name, a) {
+  const target = findShot(p, a.shot_id);
+  let data = {};
+  switch (name) {
+    case "shot_create_full": {
+      const key = keyAI(a.shot_id || uid());
+      need(
+        !findShot(p, key) &&
+          typeof a.raw_prompt === "string" &&
+          a.raw_prompt.trim(),
+        "分镜编号重复或缺少提示词",
+        "INVALID_SHOT",
+      );
+      const x = a.x ?? 360,
+        y = a.y ?? p.serial * 410;
+      need(
+        Number.isFinite(x) && Number.isFinite(y),
+        "无效坐标",
+        "INVALID_POSITION",
+      );
+      const n = {
+        id: uid(),
+        shotId: key,
+        d: draft(),
+        order: ++p.serial,
+        x,
+        y,
+        original: a.raw_prompt,
+      };
+      p.nodes.push(n);
+      editAI(p, n, a);
+      if (n.d.type === "video")
+        need(
+          qualities(n.d.model).includes(n.d.resolution) &&
+            Number.isInteger(n.d.seconds) &&
+            (n.d.seconds === -1 || (n.d.seconds >= 4 && n.d.seconds <= 30)),
+          "模型清晰度或时长无效",
+          "INVALID_PARAMS",
+        );
+      return { shot_id: key, node_id: n.id };
+    }
+    case "shot_clone":
+      data = { shot_id: shotId(cloneShot(p, target)) };
+      break;
+    case "shot_batch_update":
+      batchChange(p, a.shot_ids, a.params);
+      break;
+    case "bind_asset":
+    case "shot_update":
+      need(
+        target && (!target.d.refs.length || target.managed || a.refs),
+        "请明确提供完整引用",
+      );
+      editAI(p, target, a);
+      break;
+    case "node_move": {
+      const node =
+        p.nodes.find((x) => x.id === (a.node_id || a.from)) || target;
+      need(node && Number.isFinite(a.x) && Number.isFinite(a.y), "坐标无效");
+      node.x = a.x;
+      node.y = a.y;
+      if (Number.isFinite(a.width))
+        node.mediaWidth = Math.max(184, Math.min(1200, a.width));
+      break;
+    }
+    case "node_connect":
+    case "node_disconnect": {
+      const pair = [a.from, a.to].map(
+        (id) => p.nodes.find((o) => o.id === id || shotId(o) === id)?.id,
+      );
+      need(pair.every(Boolean) && pair[0] !== pair[1], "节点无效");
+      const [from, to] = pair.map((id) => p.nodes.find((o) => o.id === id));
+      if (name === "node_connect") linkFlow(p, from, to);
+      else cutFlow(p, from, to);
+      break;
+    }
+    case "canvas_layout":
+      layoutAI(p);
+      break;
+
+    default:
+      need(false, "不支持的画布操作 " + name, "UNKNOWN_COMMAND");
+  }
+  return data;
+}
 async function commandAI(name, a) {
   const all = state.projects.filter((p) => p.mode === "canvas" && p.agent);
   const brief = (p) => ({
@@ -318,6 +469,7 @@ async function commandAI(name, a) {
     operation_id: t.operation,
     shot_id: shotId(p.nodes.find((n) => n.id === t.node) || { id: t.node }),
     status: t.status,
+    error: t.error,
     progress: t.progress,
     result: t.result,
     hash: asset(t.result)?.hash,
@@ -325,7 +477,7 @@ async function commandAI(name, a) {
   if (name.startsWith("library_")) return readLibrary(name, a);
   if (name === "doctor")
     return {
-      version: "1.6.8",
+      version: "1.8.2",
       cos: db.cos,
       models: db.models,
       projects: all.length,
@@ -335,7 +487,13 @@ async function commandAI(name, a) {
       shot_adoption: "ai",
       continuation: true,
     };
-  if (name === "model_list") return db.models;
+  if (name === "model_list")
+    return {
+      ...db.models,
+      resolutions: Object.fromEntries(
+        db.models.video.map((m) => [m, qualities(m)]),
+      ),
+    };
   if (name === "project_list") return all.map(brief);
   need(!working && !archiveBusy, "工作台正在处理修改", "BUSY");
   if (name === "project_create") {
@@ -352,6 +510,8 @@ async function commandAI(name, a) {
   need(p, "请在对应画布授权 AI 连接", "ACCESS_DENIED");
   const jobs = db.tasks.filter((t) => t.project === p.id);
   const n = findShot(p, a.shot_id);
+  if (name === "project_summary")
+    return { ...brief(p), ...summaryProject(p, jobs) };
   if (name === "project_get")
     return {
       ...brief(p),
@@ -432,6 +592,7 @@ async function commandAI(name, a) {
       if (name === "submit_generation") {
         need(!$("#generationReview") && !working, "已在等待确认");
         gateAI(p, selected());
+        enforceCost([selected().d], a.max_cost);
         working = true;
         send()
           .catch((e) => toast(e.message))
@@ -457,6 +618,148 @@ async function commandAI(name, a) {
   const target = findShot(p, a.shot_id);
   let data = {};
   switch (name) {
+    case "shot_delete":
+    case "node_delete": {
+      const o =
+        name === "shot_delete"
+          ? target
+          : p.nodes.find((o) => o.id === a.node_id);
+      need(o, "找不到节点");
+      need(!jobs.some((t) => t.node === o.id && flowBusy(t)), "该镜头仍在生成");
+      const hit =
+        o.adopt ||
+        o.previousAdopt ||
+        o.origin ||
+        flowLinks(p).some((e) => e.includes(o.id)) ||
+        shotsOf(p).some(
+          (n) =>
+            n.d.refs.includes(o.asset) ||
+            jobs.some(
+              (t) => t.node === o.id && t.result && n.d.refs.includes(t.result),
+            ),
+        );
+      need(
+        !hit || a.force === true,
+        "已采纳或被引用，需明确 force:true",
+        "PROTECTED",
+      );
+      if (o.asset)
+        for (const n of shotsOf(p))
+          if (n.d.refs.includes(o.asset)) {
+            detachRef(n.d, o.asset);
+            if (n.bindingsAI)
+              n.bindingsAI = n.bindingsAI
+                .filter((b) => recordAI(p, b)?.file !== o.asset)
+                .map((b, i) => ({ ...b, order: i + 1 }));
+          }
+      removeNode(p, o);
+      data = { deleted: o.id };
+      break;
+    }
+    case "asset_delete":
+    case "cleanup_unadopted": {
+      if (name === "asset_delete" && !a.version_id)
+        need(
+          inventory(original).filter((r) => r.asset_id === a.asset_id)
+            .length === 1,
+          "请指定唯一的 version_id",
+        );
+      const row = inventory(original).find(
+        (r) =>
+          r.asset_id === a.asset_id &&
+          (!a.version_id || r.version_id === a.version_id),
+      );
+      const ids = name === "asset_delete" ? [row?.file] : discardable(original);
+      if (name === "asset_delete")
+        need(row && asset(row.file), "请指定项目资产");
+      for (const k of ids) {
+        const hits = usages(k);
+        need(
+          !state.projects.some(
+            (o) =>
+              o !== original &&
+              (resources(o).some((r) => r.file === k) ||
+                o.nodes.some((n) => n.asset === k) ||
+                db.tasks.some((t) => t.project === o.id && t.result === k)),
+          ) && !hits.some((h) => h.p !== original),
+          "跨项目或商品档案引用，请在本机处理",
+          "PROTECTED",
+        );
+        need(
+          !hits.length || a.force === true,
+          "已采纳或已引用，需 force:true",
+          "PROTECTED",
+        );
+      }
+      if (name === "asset_delete" && a.permanent !== true) {
+        db = await api("manage", { id: ids[0], trash: true });
+        indexCache = null;
+        render();
+        return { asset_id: a.asset_id, trash: true, ...brief(original) };
+      }
+      if (ids.length) await eraseFiles(ids);
+      return {
+        asset_id: a.asset_id,
+        deleted: ids,
+        ...brief(state.projects.find((x) => x.id === p.id)),
+      };
+    }
+    case "frame_extract": {
+      const t = job || jobs.find((t) => target?.adopt === t.id);
+      need(
+        t?.result && (!target || t.node === target.id),
+        "请指定任务或已采纳的分镜",
+      );
+      data = await extractFrame(
+        p,
+        p.nodes.find((n) => n.id === t.node),
+        t.result,
+        a.time ?? "tail",
+        a.bind_next === true,
+      );
+      break;
+    }
+    case "task_cancel":
+      need(job, "找不到任务");
+      await api("cancel", job.id);
+      return { task_id: job.id, status: "已取消" };
+    case "task_retry_failed":
+    case "submit_batch": {
+      const rows =
+        name === "task_retry_failed"
+          ? failed(original)
+          : a.shot_ids.map((id) => findShot(original, id));
+      need(
+        rows.length &&
+          rows.every(Boolean) &&
+          new Set(rows).size === rows.length,
+        "没有可提交的镜头或镜头重复",
+      );
+      enforceCost(
+        rows.map((n) => n.d),
+        a.max_cost,
+      );
+      state.mode = "canvas";
+      state.current.canvas = p.id;
+      render();
+      working = true;
+      submitMany(original, rows, a.max_cost)
+        .catch((e) => toast(e.message))
+        .finally(() => (working = false));
+      return { status: "NEED_APPROVAL", count: rows.length };
+    }
+    case "project_export_roughcut": {
+      const file = await api("rough", p.id);
+      db = await api("info");
+      const r = registerAI(
+        p,
+        asset(file),
+        { category: "reference_video" },
+        false,
+      );
+      data = { asset_id: r.asset_id, file_id: file };
+      break;
+    }
     case "shot_adopt": {
       need(
         target && job && job.node === target.id && job.project === p.id,
@@ -566,7 +869,11 @@ async function commandAI(name, a) {
       break;
     }
     case "asset_import": {
-      const id = await api("inbox", a.filename);
+      const id = await api("inbox", {
+        name: a.filename,
+        project: p.id,
+        category: a.category,
+      });
       db = await api("info");
       const f = asset(id),
         match = resources(p).find(
@@ -610,40 +917,14 @@ async function commandAI(name, a) {
       layoutAI(p);
       break;
     }
-    case "bind_asset":
-    case "shot_update":
-      need(
-        target && (!target.d.refs.length || target.managed || a.refs),
-        "请明确提供完整引用",
-      );
-      editAI(p, target, a);
-      break;
-    case "node_move": {
-      const node = p.nodes.find((x) => x.id === a.from) || target;
-      need(node && Number.isFinite(a.x) && Number.isFinite(a.y), "坐标无效");
-      node.x = a.x;
-      node.y = a.y;
-      if (Number.isFinite(a.width))
-        node.mediaWidth = Math.max(184, Math.min(1200, a.width));
-      break;
-    }
-    case "node_connect":
-    case "node_disconnect": {
-      const pair = [a.from, a.to].map(
-        (id) => p.nodes.find((o) => o.id === id || shotId(o) === id)?.id,
-      );
-      need(pair.every(Boolean) && pair[0] !== pair[1], "节点无效");
-      const [from, to] = pair.map((id) => p.nodes.find((o) => o.id === id));
-      if (name === "node_connect") linkFlow(p, from, to);
-      else cutFlow(p, from, to);
-      break;
-    }
-    case "canvas_layout":
-      layoutAI(p);
-      break;
     case "plan_prepare": {
       need(target?.managed, "请先通过 shot_update 显式绑定此镜头");
+      if (a.category) {
+        need(target.d.type === "image", "请指定图片分镜");
+        setClassification(target, a);
+      }
       gateAI(p, target);
+      enforceCost([target.d], a.max_cost);
       const d = structuredClone(target.d);
       if (d.type === "image") {
         d.size = pixels(d);
@@ -678,8 +959,38 @@ async function commandAI(name, a) {
       };
       break;
     }
+    case "batch_ops": {
+      need(
+        Array.isArray(a.ops) && a.ops.length > 0 && a.ops.length <= 100,
+        "每批 1–100 个操作",
+        "INVALID_BATCH",
+      );
+      const results = [];
+      for (const [i, op] of a.ops.entries()) {
+        try {
+          need(
+            op &&
+              typeof op.name === "string" &&
+              op.args &&
+              typeof op.args === "object" &&
+              !Array.isArray(op.args) &&
+              !("project_id" in op.args),
+            "请提供 name、args，项目编号只放外层",
+            "INVALID_BATCH",
+          );
+          results.push(canvasOp(p, op.name, op.args));
+        } catch (e) {
+          throw Object.assign(
+            Error("第 " + (i + 1) + " 步失败，整批未提交 · " + e.message),
+            { code: e.code || "BATCH_FAILED" },
+          );
+        }
+      }
+      data = { count: results.length, results };
+      break;
+    }
     default:
-      need(false, "不支持的操作", "UNKNOWN_COMMAND");
+      data = canvasOp(p, name, a);
   }
   need(
     revision(original) === a.revision &&
@@ -692,14 +1003,20 @@ async function commandAI(name, a) {
   flowSync(p);
   if (name !== "plan_prepare") delete p.plan;
   const current = P() === original;
-  state.projects[state.projects.indexOf(original)] = p;
+  const index = state.projects.indexOf(original);
+  state.projects[index] = p;
+  if (p.plan) p.plan.revision = revision(p);
+  try {
+    await save();
+  } catch (e) {
+    state.projects[index] = original;
+    throw e;
+  }
   if (current) {
-    render();
+    if ($(".world")) board();
+    else render();
     if (["shot_import", "canvas_layout"].includes(name)) fit(false);
   }
-  await save();
-  if (p.plan) p.plan.revision = revision(p);
-  await save();
   return { ...data, ...brief(p) };
 }
 

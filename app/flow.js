@@ -56,6 +56,7 @@ function flowInputs(p, n) {
 }
 function flowSync(p) {
   if (!p || p.mode !== "canvas") return;
+  if (typeof classifyImages === "function") classifyImages(p);
   for (const t of db.tasks)
     if (t.project === p.id && t.result && asset(t.result)?.type === "video")
       flowResult(p, t);
@@ -79,6 +80,7 @@ function flowSync(p) {
       if (!files.includes(k) && !retain.includes(k)) detachRef(n.d, k);
     if (old.length && old.join("|") !== files.join("|") && files.length) {
       n.stale = true;
+      n.previousAdopt = n.adopt || n.previousAdopt;
       n.adopt = null;
       invalidateAI(p, n);
     }
@@ -245,6 +247,7 @@ function flowLayout(p) {
     let x = start,
       h = 0;
     for (const [i, n] of lane.entries()) {
+      n.lane = lanes.indexOf(lane);
       n.x = x;
       n.y = y + top;
       n.sources = {};
@@ -286,14 +289,9 @@ function flowLayout(p) {
   }
 }
 function flowStatus(t) {
-  const progress = Number.isFinite(t.progress)
-    ? Math.max(0, Math.min(99, Math.floor(t.progress))) + "%"
-    : "";
   return (
     '<div class="flowBusy" role="status"><span></span><b>' +
-    esc(t.status) +
-    " " +
-    progress +
+    esc(taskLabel(t)) +
     "</b><small>等待成片 · 可继续编辑</small></div>"
   );
 }
@@ -318,6 +316,40 @@ actions150.recheckFlow = async () => {
   await save();
 };
 // Overlay the original textarea only while it is not being edited. Keep native IME, selection and undo.
+function alignMentionLayer(t) {
+  const box = t.cover,
+    st = getComputedStyle(t);
+  Object.assign(box.style, {
+    left: t.offsetLeft + t.clientLeft + "px",
+    top: t.offsetTop + t.clientTop + "px",
+    width: t.clientWidth + "px",
+    height: t.clientHeight + "px",
+    padding: st.padding,
+    font: st.font,
+    fontSize: st.fontSize,
+    fontFamily: st.fontFamily,
+    fontWeight: st.fontWeight,
+    lineHeight: st.lineHeight,
+    letterSpacing: st.letterSpacing,
+    wordSpacing: st.wordSpacing,
+    whiteSpace: "pre-wrap",
+    overflowWrap: "break-word",
+    wordBreak: st.wordBreak,
+    tabSize: st.tabSize,
+  });
+  box.scrollTop = t.scrollTop;
+}
+let pendingPromptFrame;
+document.addEventListener("input", (e) => {
+  if (
+    !e.target.matches?.(
+      ".shotDeck textarea,.inspector textarea[data-field=prompt]",
+    )
+  )
+    return;
+  cancelAnimationFrame(pendingPromptFrame);
+  pendingPromptFrame = requestAnimationFrame(paintFlow);
+});
 function paintMentions(t) {
   if (!t.isConnected || !canvas()) return;
   const d = t.dataset.shot
@@ -325,7 +357,7 @@ function paintMentions(t) {
     : D();
   if (
     !d ||
-    !t.value.includes("@") ||
+    (!t.value.includes("@") && !riskWords(t.value).length) ||
     !t.offsetWidth ||
     !t.offsetHeight ||
     document.activeElement === t
@@ -334,44 +366,61 @@ function paintMentions(t) {
     t.classList.remove("flowCovered");
     return;
   }
-  const tokens = References.scan(
+  const { tokens, issues } = References.scan(
     { ...d, prompt: t.value },
     References.list(d, asset),
-  ).tokens;
+  );
+  for (const x of issues)
+    tokens.push({
+      start: x.start,
+      text: t.value.slice(x.start, x.end),
+      warning: true,
+    });
+  for (const x of riskWords(t.value))
+    if (
+      !tokens.some(
+        (o) =>
+          o.start < x.index + x[0].length && x.index < o.start + o.text.length,
+      )
+    )
+      tokens.push({ start: x.index, text: x[0], warning: true });
+  tokens.sort((a, b) => a.start - b.start);
   if (!tokens.length) {
     t.cover?.remove();
     t.classList.remove("flowCovered");
     return;
   }
-  const box = t.cover || document.createElement("div");
-  t.cover = box;
+  // Scope the mirror to the same scrolling container as its textarea.
+  if (!t.parentElement.classList.contains("promptViewport")) {
+    const frame = document.createElement("div");
+    frame.className = "promptViewport";
+    t.before(frame);
+    frame.append(t);
+    new ResizeObserver(() => {
+      if (t.isConnected && t.cover?.isConnected) alignMentionLayer(t);
+    }).observe(t);
+  }
+  const box = (t.cover ||= document.createElement("div"));
   if (!box.isConnected) {
     box.className = "flowText";
+    box.setAttribute("aria-hidden", "true");
     t.after(box);
   }
-  const st = getComputedStyle(t);
-  Object.assign(box.style, {
-    left: t.offsetLeft + "px",
-    top: t.offsetTop + "px",
-    width: t.clientWidth + "px",
-    height: t.clientHeight + "px",
-    padding: st.padding,
-    font: st.font,
-    lineHeight: st.lineHeight,
-    letterSpacing: st.letterSpacing,
-    whiteSpace: "pre-wrap",
-    overflowWrap: "break-word",
-  });
+  alignMentionLayer(t);
   let i = 0,
     html = "";
   for (const token of tokens) {
     html +=
       esc(t.value.slice(i, token.start)) +
-      '<span data-act="preview" title="查看参考素材" data-id="' +
-      esc(token.id) +
-      '">' +
-      esc(token.text) +
-      "</span>";
+      (token.warning
+        ? '<span style="color:#cf2336;background:#ffebee">' +
+          esc(token.text) +
+          "</span>"
+        : '<span data-act="preview" title="查看参考素材" data-id="' +
+          esc(token.id) +
+          '">' +
+          esc(token.text) +
+          "</span>");
     i = token.start + token.text.length;
   }
   box.innerHTML = html + esc(t.value.slice(i));
@@ -428,7 +477,7 @@ function nearby(nodes, n, k) {
     )[0]
   );
 }
-function flowDisplay(p) {
+function flowDisplay(p, keyed = false) {
   const hidden = new Set(),
     visible = new Set(),
     groups = [];
@@ -443,20 +492,25 @@ function flowDisplay(p) {
         '<button class="refBundle" data-act="bundle" data-id="' +
           esc(n.id) +
           '" style="left:' +
-          (n.x - 198) +
+          (n.bundle?.x ?? n.x - 198) +
           "px;top:" +
-          (n.y + 32) +
+          (n.bundle?.y ?? n.y + 32) +
           'px"><div>' +
           keys
             .slice(0, 4)
             .map((k) => canvasMedia(asset(k)))
             .join("") +
-          "</div>参考图组 · " +
+          "</div><b>参考图组 · " +
           keys.length +
-          " 张　展开</button>",
+          " 张</b>展开</button>",
       );
   }
   for (const pair of p.edges || []) for (const id of pair) visible.add(id);
+  if (keyed)
+    return {
+      cards: p.nodes.filter((o) => !hidden.has(o.id) || visible.has(o.id)),
+      groups,
+    };
   return (
     p.nodes
       .filter((o) => !hidden.has(o.id) || visible.has(o.id))

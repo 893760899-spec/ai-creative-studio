@@ -3,6 +3,26 @@ const fs = require("fs"),
   path = require("path"),
   crypto = require("crypto");
 const definitions = {
+  batch_ops:
+    "一次执行 1–100 个画布操作，ops 为 {name,args} 数组，限 shot_create_full、shot_update、bind_asset、shot_clone、shot_batch_update、node_move、node_connect、node_disconnect、canvas_layout，失败整批回滚",
+  shot_create_full:
+    "单步建镜，传 shot_id、name、raw_prompt、refs、params、x、y",
+  project_summary:
+    "紧凑读取项目资产引用数与锁定态、分镜状态与版本、报错及预估花费",
+
+  shot_delete: "删除分镜 shot_id，受保护时需 force:true",
+  node_delete: "删除画布节点 node_id，受保护时需 force:true",
+  asset_delete:
+    "asset_id + version_id，permanent:true 永久删除，已引用需 force:true",
+  cleanup_unadopted: "永久清理项目未引用且未采纳的视频历史",
+  shot_clone: "按 shot_id 克隆分镜及输入",
+  shot_batch_update: "shot_ids 和 params 批量修改参数",
+  frame_extract: "task_id 或 shot_id，time 秒数或 tail，bind_next 可选",
+  task_cancel: "停止本地任务 task_id，上游可能仍计费",
+  task_retry_failed: "按当前草稿重试失败镜头，max_cost 可选，需本机确认",
+  project_export_roughcut: "按泳道无损拼接已采纳视频，返回素材编号",
+  submit_batch: "shot_ids，max_cost 预估人民币上限，本机确认",
+
   library_list:
     "全库只读目录，含未登记文件。按 next_offset 翻页，limit 最多 100。仅在开启全库权限后使用",
   library_search:
@@ -56,7 +76,7 @@ const tools = Object.entries(definitions).map(([name, description]) => ({
   inputSchema: {
     type: "object",
     properties: Object.fromEntries(
-      "file_id kind project_id revision operation_id task_id asset_id version_id filename category role_name alias tags view_role purpose description query shot_id name script raw_prompt from to"
+      "node_id voiceover file_id kind project_id revision operation_id task_id asset_id version_id filename category role_name alias tags view_role purpose description query shot_id name script raw_prompt from to"
         .split(" ")
         .map((k) => [k, { type: "string" }])
         .concat(
@@ -104,6 +124,28 @@ const tools = Object.entries(definitions).map(([name, description]) => ({
                 },
               },
             ],
+            ["force", { type: "boolean" }],
+            ["permanent", { type: "boolean" }],
+            ["bind_next", { type: "boolean" }],
+            ["time", { oneOf: [{ type: "number" }, { const: "tail" }] }],
+            ["max_cost", { type: "number", minimum: 0 }],
+            [
+              "ops",
+              {
+                type: "array",
+                minItems: 1,
+                maxItems: 100,
+                items: {
+                  type: "object",
+                  required: ["name", "args"],
+                  properties: {
+                    name: { type: "string" },
+                    args: { type: "object" },
+                  },
+                },
+              },
+            ],
+            ["shot_ids", { type: "array", items: { type: "string" } }],
             ["depends_on", { type: "object" }],
           ],
         ),
@@ -129,10 +171,28 @@ const error = (message) => ({
   message,
   retryable: true,
 });
+function receipt(r) {
+  return {
+    ...r,
+    status: r.data?.status || (r.ok ? "ok" : "error"),
+    asset_id: r.data?.asset_id ?? r.data?.result ?? null,
+    next_action: r.ok
+      ? r.code === "NEED_APPROVAL"
+        ? "confirm_on_desktop"
+        : "none"
+      : r.code === "REVISION_CONFLICT"
+        ? "project_get"
+        : "check_error",
+    error_code: r.ok ? null : r.code || "ERROR",
+  };
+}
 async function call(name, args) {
+  return receipt(await rawCall(name, args));
+}
+async function rawCall(name, args) {
   if (name === "prepare_generation") name = "plan_prepare";
   if (["schema", "version", "get_capabilities"].includes(name))
-    return { ok: true, code: "OK", data: { version: "1.6.8", tools } };
+    return { ok: true, code: "OK", data: { version: "1.8.2", tools } };
   if (!Object.hasOwn(definitions, name))
     return {
       ...error("未知命令，请运行 aistudio schema"),
@@ -149,11 +209,25 @@ async function call(name, args) {
   return new Promise((resolve) => {
     const s = net.connect(c.pipe);
     let str = "";
+    let settled = false;
+    const deadline = setTimeout(
+      () =>
+        finish({ ...error("响应超时，重试前先读取项目状态"), code: "TIMEOUT" }),
+      25000,
+    );
     const finish = (x) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
       s.destroy();
       resolve(x);
     };
-    s.setTimeout(25000, () => finish(error("等待超时，请查询原操作")));
+    s.once("close", () =>
+      finish({
+        ...error("连接中断，先读取最新状态再重试"),
+        code: "DISCONNECTED",
+      }),
+    );
     s.on("error", () => finish(error("请启动AI Creative Studio工作台并检查 AI 连接")))
       .on("connect", () =>
         s.write(
@@ -172,7 +246,10 @@ async function call(name, args) {
           try {
             finish(JSON.parse(str));
           } catch {
-            finish(error("响应无效"));
+            finish({
+              ...error("响应无效，先查询项目状态"),
+              code: "BAD_RESPONSE",
+            });
           }
         }
       });
@@ -192,12 +269,13 @@ async function rpc(q) {
         ? q.params.protocolVersion
         : "2025-06-18",
       capabilities: { tools: {} },
-      serverInfo: { name: "aistudio", version: "1.6.8" },
+      serverInfo: { name: "aistudio", version: "1.8.2" },
     };
   else if (q.method === "tools/list") result = { tools };
   else if (q.method === "tools/call") {
     const r = await call(q.params.name, q.params.arguments || {});
     result = {
+      structuredContent: r,
       content:
         r.ok && ["asset_preview", "library_preview"].includes(q.params.name)
           ? [{ type: "image", mimeType: "image/jpeg", data: r.data.jpeg }]
@@ -267,11 +345,24 @@ async function start() {
       }[k] ||
       k ||
       "schema";
+  for (const k of [
+    "force",
+    "permanent",
+    "bind_next",
+    "time",
+    "max_cost",
+    "shot_ids",
+    "ops",
+    "refs",
+    "params",
+  ])
+    if (typeof args[k] === "string" && args[k] !== "tail")
+      args[k] = JSON.parse(args[k]);
   const r = await call(name, args);
   console.log(JSON.stringify(r));
   if (!r.ok) process.exitCode = 1;
 }
 start().catch(() => {
-  console.log(JSON.stringify(error("命令参数错误")));
+  console.log(JSON.stringify(receipt(error("命令参数错误"))));
   process.exitCode = 1;
 });

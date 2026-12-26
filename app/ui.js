@@ -48,7 +48,7 @@ const P = () => state.projects.find((p) => p.id === state.current[state.mode]),
   canvas = () => state.mode === "canvas";
 const asset = (k) => db.assets.find((f) => f.id === k),
   task = (k) => db.tasks.find((t) => t.id === k),
-  local = (k) => "aistudio://media/" + k;
+  local = (k) => "aimedia://media/" + k;
 const selected = () => P().nodes.find((n) => n.id === P().sel);
 const D = () => (canvas() ? selected()?.d : P().draft);
 const list = (n) =>
@@ -117,6 +117,8 @@ function toast(text) {
   toastTimer = setTimeout(() => (el.hidden = true), 4000);
 }
 function close() {
+  stopInline();
+  releasePlayers(modal);
   libObserver?.disconnect();
   $("#toast").hidden = true;
   document.body.append($("#toast"));
@@ -138,7 +140,41 @@ function show(title, html, wide = false) {
   modal.showModal();
   icons();
 }
+function confirmProjectRemoval(p) {
+  return new Promise((resolve) => {
+    const box = document.createElement("dialog");
+    box.className = "pmConfirm removeProject";
+    box.id = "projectDeletion";
+    box.innerHTML =
+      "<b>删除「" +
+      esc(p.name) +
+      '」？</b><p>默认仅移除项目和布局，保留素材与任务记录。</p><label><input type="checkbox" id="purgeProject">同时永久删除本项目的所有素材、成品视频、任务记录与本地项目文件夹（不可恢复）</label><small hidden>将清理独占参考素材、所有成片版本、缩略图、项目导出及专属目录。公共库、跨项目共用文件和项目目录外的手动下载会保留。</small><form method="dialog" class="row">' +
+      gap +
+      '<button autofocus value="cancel">取消</button><button class="purple" value="yes">删除项目</button></form>';
+    const input = box.querySelector("input"),
+      go = box.querySelector("[value=yes]");
+    go.id = "confirmDeletion";
+    input.onchange = () => {
+      go.classList.toggle("purple", !input.checked);
+      go.classList.toggle("permanent", input.checked);
+      go.textContent = input.checked ? "彻底删除" : "删除项目";
+      box.querySelector("small").hidden = !input.checked;
+    };
+    box.onclose = () => {
+      box.remove();
+      resolve(box.returnValue === "yes" ? input.checked : null);
+    };
+    document.body.append(box);
+    box.showModal();
+  });
+}
 function save() {
+  if (drag) {
+    deferViewSave();
+    return Promise.resolve();
+  }
+  clearTimeout(viewTimer);
+  rememberCanvas();
   for (const p of state.projects) if (p.agent || p.plan) revision(p);
   indexCache = null;
   clearTimeout(draftTimer);
@@ -178,6 +214,8 @@ function navList() {
 function media(id, full = false) {
   const f = asset(id);
   if (!f) return ico("clapperboard");
+  if (f.missing) return poster(f);
+  if (!full && f.type !== "audio") return poster(f);
   const src = local(id);
   if (f.type === "audio" && !full) return ico("music");
   return f.type === "image"
@@ -201,8 +239,8 @@ async function resolveRatio(d) {
     const f = asset(k);
     if (!f || f.type === "audio") continue;
     const ratio = await new Promise((done) => {
-      const video = f.type === "video",
-        el = document.createElement(video ? "video" : "img");
+      const video = false,
+        el = document.createElement("img");
       let settled = false;
       const stop = (r) => {
         if (settled) return;
@@ -219,7 +257,7 @@ async function resolveRatio(d) {
         stop(w && h ? nearest(w, h) : null);
       };
       if (video) el.preload = "metadata";
-      el.src = local(k);
+      el.src = f.type === "video" ? "aistudio://thumb/" + k : local(k);
     });
     if (ratio)
       return {
@@ -351,7 +389,7 @@ function controls(d, again = false) {
   if (!models.includes(d.model) && !selected()?.managed)
     d.model = models[0] || "";
   if (!video && d.shape) d.size = pixels(d);
-  if (d.model.endsWith("flash") && d.resolution === "4k") d.resolution = "720p";
+  if (!qualities(d.model).includes(d.resolution)) d.resolution = "720p";
   const select = (field, items, label, cls = "") =>
     `<select class="${cls}" data-field="${field}" aria-label="${label}" title="${label}">${items
       .map((item) => {
@@ -386,13 +424,7 @@ function controls(d, again = false) {
        formatButton(d) +
        (d.ratio === "auto" ? '<small id="ratioHint">读取画幅…</small>' : "") +
        durationButton(d) +
-       select(
-         "resolution",
-         d.model === "seedance-2.6"
-           ? ["720p", "1080p", "4k"]
-           : ["720p", "1080p"],
-         "清晰度",
-       ) +
+       select("resolution", qualities(d.model), "清晰度") +
        `<label class="switch" title="生成视频声音">${ico(d.audio ? "volume-2" : "volume-x")}${d.audio ? "有声" : "静音"}<input role="switch" aria-label="生成声音" type="checkbox" data-field="audio" ${d.audio ? "checked" : ""}></label>`
      : shapeControls(d) +
        btn("quantity", "数量 " + (d.count || 1) + " 张", "copy", "choice")
@@ -455,7 +487,7 @@ function status(t) {
     );
 
   const links = taskLinks(t);
-  return `<div class="task">${["准备素材", "准备提交", "正在提交", "生成中", "排队中", "下载中"].includes(t.status) ? '<div class="meter"><progress max="100" ' + (t.progress != null ? 'value="' + t.progress + '"' : "") + "></progress>" + (t.progress != null ? t.progress + "%" : "处理中…") + "</div>" : t.status === "已完成" ? "100% " : ""}${links}${t.transfer?.length ? "<small>" + esc(t.transfer.join(" / ")) + "</small>" : ""}${t.saved ? "<small>已另存 " + esc(t.saved) + "</small>" : ""}${esc(t.notice)}<span class="tag">${esc(t.status)}</span> <small style="display:inline">${new Date(t.created).toLocaleString()}</small>${t.remote ? `<small>${esc(t.remote)}</small>` : ""}${t.error ? `<div class="${t.status === "准备素材" ? "hint" : "error"}">${esc(t.error)}</div>` : ""}${t.error && t.phase && t.status !== "准备素材" ? btn("diagnostic", "复制诊断", "clipboard", "mini", t.id) : ""}${["待查询", "下载中断"].includes(t.status) ? btn("resume", t.ready ? "重试下载" : "继续查询", "refresh-cw", "mini", t.id) : ""}</div>`;
+  return `<div class="task">${["准备素材", "准备提交", "正在提交", "生成中", "排队中", "下载中"].includes(t.status) ? '<div class="meter"><progress max="100" ' + (t.progress != null ? 'value="' + t.progress + '"' : "") + "></progress>" + (t.progress != null ? t.progress + "%" : "处理中…") + "</div>" : t.status === "已完成" ? "100% " : ""}${links}${t.transfer?.length ? "<small>" + esc(t.transfer.join(" / ")) + "</small>" : ""}${t.saved ? "<small>已另存 " + esc(t.saved) + "</small>" : ""}${esc(t.notice)}<span class="tag">${esc(taskLabel(t))}</span> <small style="display:inline">${new Date(t.created).toLocaleString()}</small>${t.remote ? `<small>${esc(t.remote)}</small>` : ""}${t.error ? `<div class="${t.status === "准备素材" ? "hint" : "error"}">${esc(t.error)}</div>` : ""}${t.error && t.phase && t.status !== "准备素材" ? btn("diagnostic", "复制诊断", "clipboard", "mini", t.id) : ""}${["待查询", "下载中断"].includes(t.status) ? btn("resume", t.ready ? "重试下载" : "继续查询", "refresh-cw", "mini", t.id) : ""}</div>`;
 }
 function actions(k) {
   return (
@@ -467,7 +499,8 @@ function actions(k) {
     (asset(k)?.type === "image"
       ? btn("asImage", "图生图", "image-plus", "mini", k)
       : "") +
-    btn("board", "发送到画布", "panels-top-left", "mini", k)
+    btn("board", "发送到画布", "panels-top-left", "mini", k) +
+    wb("eraseOne", "永久删除", k)
   );
 }
 function keepPlayers(el) {
@@ -501,7 +534,7 @@ function gallery(items) {
           " 张</small>" +
           status(t) +
           (t.result
-            ? media(t.result, true) +
+            ? stillView(t.result) +
               btn("preview", "查看与下载", "expand", "mini", t.result)
             : "") +
           "</div>",
@@ -521,7 +554,7 @@ function renderFeed(bottom = false) {
         .map((t) =>
           t.number > 1
             ? ""
-            : `<div class="bubble">${t.d.refs.length ? strip(t.d, true) : ""}<div class="promptText">${esc(t.d.prompt)}</div><footer>${t.d.prompt.length > 120 || t.d.prompt.split("\n").length > 3 ? btn("fold", "展开全文", "chevron-down", "plain") : ""}${gap}${btn("copyPrompt", "复制", "copy", "plain", t.id, "复制完整提示词")}</footer></div><div class="reply" data-task="${t.id}"><div class="result"><div class="row"><b>${esc(pretty(t.d.model))}</b><small>${esc(summary(t.d))}</small></div>${t.group ? gallery(ts.filter((x) => x.group === t.group)) : status(t) + (t.result ? '<div class="screen">' + media(t.result, true) + "</div>" : "")}<div class="row wrap">${!t.group && t.result ? actions(t.result) : ""}${btn("reuse", "再次编辑", "pencil", "plain", t.id)}</div></div></div>`,
+            : `<div class="bubble">${t.d.refs.length ? strip(t.d, true) : ""}<div class="promptText">${esc(t.d.prompt)}</div><footer>${t.d.prompt.length > 120 || t.d.prompt.split("\n").length > 3 ? btn("fold", "展开全文", "chevron-down", "plain") : ""}${gap}${btn("copyPrompt", "复制", "copy", "plain", t.id, "复制完整提示词")}</footer></div><div class="reply" data-task="${t.id}"><div class="result"><div class="row"><b>${esc(pretty(t.d.model))}</b><small>${esc(summary(t.d))}</small></div>${t.group ? gallery(ts.filter((x) => x.group === t.group)) : status(t) + (t.result ? '<div class="screen">' + stillView(t.result) + "</div>" : "")}<div class="row wrap">${!t.group && t.result ? actions(t.result) : ""}${btn("reuse", "再次编辑", "pencil", "plain", t.id)}</div></div></div>`,
         )
         .join("")
     : empty();
@@ -557,18 +590,14 @@ function render() {
   $("#view").innerHTML =
     `<div class="bar"><b class="clip">${esc(P().name)}</b><small>✓ 本机保存</small>${gap}${policyButton()}${canvas() ? canvasTools() : ""}</div>` +
     (canvas()
-      ? ' <div class="canvas"><div class="plane"><div class="world"></div><div class="dock row"></div></div><div class="inspector"></div></div>'
+      ? ' <div class="canvas"><div class="plane"><div class="cineGrid"></div><div class="world"></div><div class="dock row"></div></div><div class="inspector"></div></div>'
       : `<div id="feed"></div><div class="composer">${controls(D())}</div><div class="foot">Enter 换行　·　Ctrl + Enter 生成　·　生成前将确认费用与素材上传</div>`);
   if (canvas()) board();
   else renderFeed(true);
   icons();
 }
 function transform() {
-  const p = P();
-  $(".world").style.transform = `translate(${p.x}px,${p.y}px) scale(${p.z})`;
-  $(".plane").style.backgroundPosition =
-    (state.light ? "" : "center, ") + p.x + "px " + p.y + "px";
-  $("#scale").textContent = Math.round(100 * p.z) + "%";
+  paintView();
 }
 function zoom(r, x, y) {
   const p = P(),
@@ -579,13 +608,28 @@ function zoom(r, x, y) {
   p.x = x - ((x - p.x) * z) / p.z;
   p.y = y - ((y - p.y) * z) / p.z;
   p.z = z;
-  transform();
-  save();
+  scheduleView();
+  deferViewSave();
+}
+function stillView(id) {
+  const f = asset(id);
+  return !f || f.type === "video" || f.missing
+    ? '<div class="stillView" data-act="preview" data-id="' +
+        esc(id) +
+        '">' +
+        poster(f) +
+        "</div>"
+    : media(id, true);
 }
 function inspect() {
   $(".node #suggest")?.remove();
   const n = selected(),
     el = $(".inspector");
+  if (n?.asset && !asset(n.asset)) {
+    el.innerHTML =
+      poster(null) + btn("drop", "移除卡片", "trash-2", "mini", n.id);
+    return;
+  }
   if (!n) {
     el.innerHTML =
       '<h3>分镜设置</h3><p class="muted">选中分镜编辑参数，或从素材库添加参考图、视频和音频。</p>' +
@@ -598,80 +642,20 @@ function inspect() {
   el.innerHTML =
     `<div class="row inspectHead">${ico(f ? "layers" : "clapperboard")}<h3>${f ? "素材详情" : esc(shotTitle(n))}</h3>${gap}${sq("connect", "link", n.id, "自定义连线")}${sq("drop", "trash-2", n.id, "移除卡片")}</div>` +
     (f
-      ? `${media(f.id, true)}<p class="clip">${esc(f.name)}</p><div class="stack">${btn("replace", "替换素材卡", "replace", "", f.id) + btn("attach", "加入已有分镜", "link", "", f.id) + btn("from", "作为新分镜参考", "plus", "soft", f.id) + btn("link", "复制图片或素材直链", "link-2", "", f.id) + btn("export", "下载", "download", "", f.id)}</div>`
-      : `<div class="label">参考素材与提示词</div>${ts[0]?.status === "待核对" ? '<p class="error">本次待核对。预览保留上次成片，请先核对账单。</p>' : ""}${panelAI(n)}${controls(n.d, ts.length > 0)}<p class="hint">修改仅作用于下次生成，已完成的版本会保留。</p>${ts.map((t) => "<hr><b>" + version(n, t) + " · " + esc(summary(t.d)) + '</b><p class="hint">' + esc(t.d.prompt) + "</p>" + status(t) + (t.result ? media(t.result, true) + `<div class="row wrap">${btn("adopt", n.adopt === t.id ? "已采用" : "采用", "check", "mini", t.id) + btn("compare", "对比", "columns-2", "mini", t.id) + btn("export", "下载", "download", "mini", t.result) + btn("from", "新镜头", "plus", "mini", t.result)}</div>` : "")).join("")}`);
+      ? `${stillView(f.id)}<p class="clip">${esc(f.name)}</p><div class="stack">${btn("replace", "替换素材卡", "replace", "", f.id) + btn("attach", "加入已有分镜", "link", "", f.id) + btn("from", "作为新分镜参考", "plus", "soft", f.id) + btn("link", "复制图片或素材直链", "link-2", "", f.id) + btn("export", "下载", "download", "", f.id)}</div>`
+      : `<div class="label">参考素材与提示词</div>${ts[0]?.status === "待核对" ? '<p class="error">本次待核对。预览保留上次成片，请先核对账单。</p>' : ""}${panelAI(n)}${controls(n.d, ts.length > 0)}<p class="hint">修改仅作用于下次生成，已完成的版本会保留。</p>${ts.map((t) => "<hr><b>" + version(n, t) + " · " + esc(summary(t.d)) + '</b><p class="hint">' + esc(t.d.prompt) + "</p>" + status(t) + (t.result ? stillView(t.result) + `<div class="row wrap">${btn("adopt", n.adopt === t.id ? "已采用" : "采用", "check", "mini", t.id) + btn("compare", "对比", "columns-2", "mini", t.id) + btn("export", "下载", "download", "mini", t.result) + btn("from", "新镜头", "plus", "mini", t.result)}</div>` : "")).join("")}`);
   icons();
 }
 let drag;
-document.addEventListener("pointerdown", (e) => {
-  const b = e.target.closest(".plane");
-  if (
-    !b ||
-    e.target.closest(
-      ".dock,button,video[controls],textarea,input,.boardIntro,#suggest,.shotDeck",
-    ) ||
-    e.button !== 0
-  )
-    return;
-  const el = e.target.closest(".node"),
-    p = P(),
-    n = el && p.nodes.find((i) => i.id === el.dataset.node);
-  drag = {
-    b,
-    el,
-    n,
-    p,
-    x: e.clientX,
-    y: e.clientY,
-    ox: (n || p).x,
-    oy: (n || p).y,
-    preview: e.target.closest(".picture"),
-  };
-  b.setPointerCapture(e.pointerId);
-  if (el) el.style.zIndex = 2;
-});
-document.addEventListener("pointermove", (e) => {
-  if (!drag) return;
-  const { x, y, ox, oy, p, n, el } = drag,
-    dx = e.clientX - x,
-    dy = e.clientY - y;
-  if (Math.abs(dx) + Math.abs(dy) < 3 && !drag.moved) return;
-  drag.moved = true;
-  if (n) {
-    n.x = ox + dx / p.z;
-    n.y = oy + dy / p.z;
-    el.style.left = n.x + "px";
-    el.style.top = n.y + "px";
-    wires();
-  } else {
-    p.x = ox + dx;
-    p.y = oy + dy;
-    transform();
-  }
-});
-document.addEventListener("pointerup", () => {
-  if (!drag) return;
-  const { n, p, preview, moved } = drag;
-  drag = null;
-  if (n || !moved) p.sel = n?.id || null;
-  if (!moved) openDeckId = n?.d && !n.note ? n.id : null;
-  board();
-  if (!moved && openDeckId) revealDeck();
-  save();
-  if (!moved && preview && n?.asset && result(n)) previewAsset(result(n));
-});
-document.addEventListener("wheel", (e) => {
-  const b = e.target.closest(".plane");
-  if (!b || e.target.closest("textarea,#suggest")) return;
-  const r = b.getBoundingClientRect();
-  zoom(Math.exp(-e.deltaY * 0.001), e.clientX - r.left, e.clientY - r.top);
-});
 function previewAsset(k) {
+  stopInline();
+  if (!asset(k) || asset(k).missing) return toast("文件缺失（可重定位或删除）");
   show(
     asset(k).name,
     media(k, true) +
       '<div class="row wrap">' +
       actions(k) +
+      frameButtons(k) +
       btn("link", "复制直链", "link", "mini", k) +
       '</div><p class="hint" id="linkInfo"></p>',
     true,
@@ -728,7 +712,6 @@ function policyDialog() {
             '<button data-act="setPolicy" data-id="' +
             k +
             '" ' +
-            (!db.cos && k === "cosFirst" ? "disabled" : "") +
             ' class="' +
             (chosen ? "selected" : "") +
             '">' +
@@ -747,7 +730,7 @@ function policyDialog() {
             (k === "cosFirst"
               ? db.cos
                 ? "先使用 COS。上传或回读失败后自动尝试已勾选的公开站点，持链接者可读。"
-                : "接入 COS 后可用。"
+                : "未配置 COS，直接使用已勾选的公开临时站点。"
               : k === "private"
                 ? db.cos
                   ? "签名直链约 1 小时有效。失败后停止，不转到临时站点。"
@@ -772,6 +755,7 @@ function policyDialog() {
   );
 }
 function showReviewIssue(message, index) {
+  toast(message);
   const box = $("#reviewIssue");
   if (!box) return toast(message);
   box.hidden = false;
@@ -794,6 +778,7 @@ function fixMention(issue) {
   showReviewIssue(
     issue.reason + "，请选择要引用的素材，或将这处 @ 保留为普通文字。",
   );
+  if (!t) return;
   t.focus();
   t.setSelectionRange(issue.start, issue.end);
   const matches = issue.ids.length ? issue.ids : null;
@@ -808,13 +793,7 @@ function fixMention(issue) {
 }
 function reviewImage(row) {
   if (row.type === "audio") return ico("music");
-  const src = local(row.id);
-  return row.type === "video"
-    ? ico("clapperboard") +
-        '<video muted playsinline preload="auto" src="' +
-        src +
-        '#t=0.05"></video>'
-    : '<img alt="" src="' + src + '">';
+  return poster(asset(row.id));
 }
 function confirmJob(d, review) {
   const video = d.type === "video",
@@ -1004,10 +983,12 @@ function confirmJob(d, review) {
     box.onclose = () => {
       const ok =
         box.returnValue === "go" && !box.querySelector("[value=go]").disabled;
+      if (box.contains($("#toast"))) document.body.append($("#toast"));
       box.remove();
       resolve(ok);
     };
     box.showModal();
+    if (pendingGeneration) box.append($("#toast"));
     icons();
     for (const clip of box.querySelectorAll("video")) {
       const ready = () => clip.parentElement.classList.add("hasFrame");
@@ -1070,10 +1051,96 @@ function refreshControls() {
   } else $(".composer").innerHTML = controls(D());
   icons();
 }
+let pendingGeneration = null;
+function taskLabel(t) {
+  if (!t) return "草稿";
+  if (t.status === "准备素材")
+    return t.phase?.startsWith("上传参考") ? t.phase : "准备中";
+  if (t.status === "准备提交") return "准备中";
+  if (t.status === "正在提交") return "提交中…";
+  if (t.status === "生成中" && Number.isFinite(t.progress))
+    return "生成中 " + t.progress + "%";
+  return t.status;
+}
+function pendingFor(n) {
+  return pendingGeneration?.pid === P().id && pendingGeneration.node === n?.id
+    ? pendingGeneration.label
+    : "";
+}
+function generationControls() {
+  for (const b of document.querySelectorAll(
+    "[data-act=send],[data-act=rerunWB],[data-act=sendShot]",
+  )) {
+    const id =
+      b.closest(".shotNode")?.dataset.node ||
+      (b.dataset.act === "sendShot" ? b.dataset.id : P().sel);
+    const n = P().nodes?.find((x) => x.id === id);
+    const t = n && list(n).find(flowBusy);
+    const label = pendingFor(n) || (t ? taskLabel(t) : "");
+    if (label) {
+      if (!b.hasAttribute("data-before")) b.dataset.before = b.innerHTML;
+      b.disabled = true;
+      b.textContent = label;
+      b.setAttribute("aria-busy", "true");
+    } else if (b.hasAttribute("data-before")) {
+      b.innerHTML = b.dataset.before;
+      delete b.dataset.before;
+      b.disabled = false;
+      b.removeAttribute("aria-busy");
+    }
+  }
+  const n = selected(),
+    box = $(".inspector .inspectHead");
+  if (box) {
+    let line = $(".inspector .generationLive");
+    if (!line) {
+      line = document.createElement("div");
+      line.className = "generationLive";
+      line.role = "status";
+      box.after(line);
+    }
+    const t = n && list(n).at(-1);
+    line.textContent =
+      pendingFor(n) ||
+      (t ? taskLabel(t) + " " + (t.transferStep || t.error || "") : "");
+    line.hidden = !line.textContent;
+  }
+}
+function repaintGeneration() {
+  generationControls();
+  refreshQueue();
+  if (canvas()) studioTools();
+}
 async function send() {
+  const n = selected(),
+    d = D();
+  if (!d) return toast("请先选择分镜");
+  if (pendingGeneration || (n && list(n).some(flowBusy)))
+    return toast("分镜正在准备或生成中，请勿重复提交");
+  const name =
+    (n ? shotTitle(n) : P().name) + " · " + (d.resolution || names[d.type]);
+  pendingGeneration = { pid: P().id, node: n?.id, label: "准备中…", name };
+  try {
+    toast((n && list(n).length ? "已发起重新生成：" : "已发起生成：") + name);
+    repaintGeneration();
+    await submitDraft();
+  } catch (e) {
+    toast(e.message || "提交失败，请检查参数");
+    throw e;
+  } finally {
+    pendingGeneration = null;
+    repaintGeneration();
+  }
+}
+async function submitDraft() {
   const current = D(),
     p = P(),
     n = selected();
+  if (!(await mediaCheck(current, p, n))) {
+    if ($("#toast").hidden || $("#toast").textContent.startsWith("已发起"))
+      toast("素材预检未完成，未提交");
+    return;
+  }
   gateAI(p, n);
   References.sync(current, asset);
   try {
@@ -1112,7 +1179,10 @@ async function send() {
     return toast("草稿已更改，请重新确认");
   if (reviewed.issue) return showReviewIssue(reviewed.issue, reviewed.index);
   const rev = revision(p);
-  if (!(await confirmJob(d, reviewed))) return;
+  if (!(await confirmJob(d, reviewed))) return toast("已取消，未提交");
+  pendingGeneration.label = "提交中…";
+  repaintGeneration();
+  toast("正在提交：" + pendingGeneration.name);
   need(revision(p) === rev, "项目有修改，请重新审批");
   gateAI(p, n);
   if (snapshot !== JSON.stringify(D()) || p !== P() || n !== selected())
@@ -1135,7 +1205,7 @@ async function send() {
       estimate: d.estimate,
     },
   });
-  if (!k) return;
+  if (!k) return toast("未提交，请检查确认结果");
   if (p.mode === "chat") {
     if (p.name === "新对话") p.name = d.prompt.trim().slice(0, 22);
     if (JSON.stringify(p.draft) === snapshot) {
@@ -1216,23 +1286,36 @@ async function act(a, id, el) {
       proj.name = $("#name").value.trim();
       close();
       break;
-    case "delete":
-      if (
-        !(await askStudio(
-          "删除「" + proj.name + "」？项目和布局将移除，任务记录与素材仍保留。",
-        ))
-      )
-        return;
-      state.projects = state.projects.filter((x) => x !== proj);
-      if (proj === p) {
-        let next = state.projects.find((x) => x.mode === state.mode);
-        if (!next) {
-          next = project(state.mode);
-          state.projects.push(next);
-        }
-        state.current[state.mode] = next.id;
-      }
-      break;
+    case "delete": {
+      const choice = await confirmProjectRemoval(proj);
+      if (choice === null) return;
+      stopInline();
+      await save();
+      const { report, db: fresh } = await api("deleteProject", {
+        pid: id,
+        permanent: choice,
+        replacement: project(proj.mode),
+      });
+      db = fresh;
+      state = db.state;
+      indexCache = null;
+      histories.delete(id);
+      groupSet.clear();
+      eraseSet.clear();
+      openDeckId = null;
+      render();
+      return toast(
+        !choice
+          ? "项目和布局已删除，素材与任务记录已保留"
+          : "已清理 " +
+              report.count +
+              " 个文件" +
+              (report.shared
+                ? "，已跳过并保留共用素材或受保护文件 " + report.shared + " 项"
+                : "") +
+              (report.failed ? "，另有 " + report.failed + " 项未能清理" : ""),
+      );
+    }
     case "close":
       return close();
     case "jobDetails": {
@@ -1285,6 +1368,8 @@ async function act(a, id, el) {
       if (canvas()) transform();
       return save();
     case "purge":
+      return eraseDialog([id]);
+    case "legacyPurge":
       return fileInfo(id, true);
     case "destroy":
       await save();
@@ -1390,7 +1475,7 @@ async function act(a, id, el) {
     case "about":
       return show(
         "关于工作台",
-        "<p>AI Creative Studio 1.6.8</p><p>素材与草稿保存在本机，卸载默认保留用户数据。</p>" +
+        "<p>AI Creative Studio 1.8.2</p><p>素材与草稿保存在本机，卸载默认保留用户数据。</p>" +
           btn("uninstall", "卸载工作台", "trash-2", "danger"),
       );
     case "cloud":
@@ -1706,7 +1791,12 @@ async function act(a, id, el) {
           (skip.length
             ? '<p class="hint">未采用，将跳过 ' + skip.join("、") + "</p>"
             : "") +
-          (total ? btn("batchGo", "选择导出目录", "folder", "purple") : ""),
+          (total
+            ? btn("batchGo", "选择导出目录", "folder", "purple") +
+              wb("roughWB", "粗剪预览") +
+              wb("openVideos", "在文件夹中打开") +
+              wb("openExports", "外接后处理 · 打开目录")
+            : ""),
       );
     }
     case "batchGo": {
@@ -1903,6 +1993,9 @@ async function act(a, id, el) {
       refreshControls();
       mountPrompt().focus();
       return save();
+    case "sendShot":
+      chooseShot(id);
+      return send();
     case "send":
       return send();
     case "preview":
@@ -2180,7 +2273,12 @@ async function act(a, id, el) {
 }
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
-  if (!el || working) return;
+  if (!el) return;
+  if (working) {
+    if (["send", "sendShot", "rerunWB"].includes(el.dataset.act))
+      toast("正在处理上次操作，请勿重复提交");
+    return;
+  }
   if (fly.contains(el)) fly.hidePopover();
   working = true;
   try {
@@ -2292,7 +2390,10 @@ document.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("beforeunload", () => {
-  if (state && !archiveBusy) save();
+  if (state && !archiveBusy) {
+    if (drag) pointerEnd({ type: "pointercancel" });
+    save();
+  }
 });
 async function init() {
   db = await api("init");
@@ -2323,11 +2424,28 @@ async function init() {
     p.uploadPolicy ??= "unselected";
     flowSync(p);
   }
-  state.reviewVersion = "1.6.8";
+  if (!state.cinemaTheme) {
+    state.light = false;
+    state.cinemaTheme = true;
+  }
+  state.reviewVersion = "1.8.2";
   await save();
   render();
-  studio.listen(async () => {
-    db = await api("info");
+  let pendingRefresh;
+  studio.listen(async function refresh() {
+    clearTimeout(pendingRefresh);
+    if (drag || viewFrame) {
+      pendingRefresh = setTimeout(refresh, 320);
+      return;
+    }
+    const fresh = await api("info");
+    if (drag || viewFrame) {
+      pendingRefresh = setTimeout(refresh, 320);
+      return;
+    }
+    db = fresh;
+    generationControls();
+    refreshQueue();
     if (modal.open && $("#historyBody")) historyView();
     for (const project of state.projects)
       if (project.mode === "canvas") flowSync(project);
@@ -2388,7 +2506,7 @@ function estimate(d) {
     );
   const ref = d.refs.some((k) => asset(k)?.type === "video");
   const rates = d.model.endsWith("flash")
-    ? { "720p": [0.16, 0.28], "1080p": [0.391, 0.729] }
+    ? { "480p": [0.095, 0.15], "720p": [0.16, 0.28], "1080p": [0.391, 0.729] }
     : { "720p": [0.378, 0.64], "1080p": [1.275, 2.51], "4k": [1.99, 3.94] };
   const rate = rates[d.resolution]?.[Number(ref)];
   return rate
@@ -2484,7 +2602,10 @@ function popup(html, x, y) {
 }
 function addMenu(id, x, y) {
   popup(
-    "<b>添加参考素材</b>" +
+    (id
+      ? btn("sendShot", "重新生成", "refresh-cw", "plain", id) + "<hr>"
+      : "") +
+      "<b>添加参考素材</b>" +
       btn("localRef", "本地导入", "upload", "plain", id) +
       btn("libRef", "从素材库选择", "folder-open", "plain", id) +
       (id ? "" : "<hr>" + btn("shot", "新建分镜", "plus", "plain")),
@@ -2587,7 +2708,8 @@ async function importMedia(e) {
   working = true;
   try {
     for (const f of files) {
-      if (f.size > 100000000) throw Error("单份素材不能超过 100 MB");
+      if (f.size > 100000000)
+        throw Error("单份素材不能超过 100 MB，视频请通过本地导入选择压缩");
       ids.push(
         ...(await api("ingest", [
           { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) },

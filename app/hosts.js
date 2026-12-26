@@ -27,27 +27,32 @@ const sites = [
 const label = (s) =>
   s.name + "（" + (s.hours === 168 ? "7 天" : s.hours + " 小时") + "）";
 const systemFetch = (url, opts) =>
-  process.versions.electron
-    ? require("electron").net.fetch(url, {
-        ...opts,
-        credentials: "omit",
-        cache: "no-store",
-      })
-    : fetch(url, opts);
+  require("electron").net.fetch(url, {
+    ...opts,
+    credentials: "omit",
+    cache: "no-store",
+  });
+const timeoutMs = (size) => 60000 + Math.ceil(size / 1048576) * 3000;
 function reason(e) {
   const code =
-    e.cause?.code || e.message?.match(/ERR_[A-Z_]+|ECONNRESET|HTTP \d{3}/)?.[0];
+    e.cause?.code ||
+    e.code ||
+    e.message?.match(/(?:UND_)?ERR_[A-Z_]+|ECONNRESET|HTTP \d{3}/)?.[0];
   if (
     typeof code === "string" &&
     /^(?:[A-Z][A-Z0-9_]{1,55}|HTTP [0-9]{3})$/.test(code)
   )
     return code;
-  if (["TimeoutError", "AbortError"].includes(e.name)) return "超时";
-  if (e.name === "SyntaxError") return "返回非 JSON";
-  return e.publicMessage || "连接或格式异常";
+  if (["TimeoutError", "AbortError"].includes(e.name))
+    return "超时 (ETIMEDOUT)";
+  if (e.name === "SyntaxError") return "E_BAD_JSON 返回非 JSON";
+  return e.publicMessage || "E_NETWORK 连接或格式异常";
 }
 function ensure(ok, text) {
-  if (!ok) throw Object.assign(Error(text), { publicMessage: text });
+  if (!ok)
+    throw Object.assign(Error(text), {
+      publicMessage: text.startsWith("HTTP ") ? text : "E_RESPONSE " + text,
+    });
 }
 async function attempt(
   site,
@@ -59,8 +64,15 @@ async function attempt(
 ) {
   const base = "https://" + site.domain;
   const controller = new AbortController();
-  const timeout =
-    10000 + Math.max(0, Math.ceil(bytes.length / 1048576) - 1) * 1500;
+  const timeout = timeoutMs(bytes.length);
+  let expire;
+  function reset() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      expire(Object.assign(Error(), { name: "TimeoutError" }));
+      controller.abort();
+    }, timeout);
+  }
   let stage = "上传",
     timer;
   const change = (s) => {
@@ -68,6 +80,7 @@ async function attempt(
     report(site.name + " · " + s);
   };
   async function get(url, opts = {}) {
+    reset();
     const r = await send(url, {
       ...opts,
       redirect: "error",
@@ -92,10 +105,10 @@ async function attempt(
       body: Buffer.from(await request.arrayBuffer()),
       headers: {
         "Content-Type": request.headers.get("content-type"),
-        "User-Agent": "AICreativeStudio/1.6.8",
+        "User-Agent": "AICreativeStudio/1.8.2",
       },
     });
-    change("解析直链");
+    change("上传 · 解析直链");
     let link;
     if (site.name === "Litterbox") link = (await res.text()).trim();
     else {
@@ -125,7 +138,7 @@ async function attempt(
           (!site.download && url.hostname.endsWith("." + domain))),
       "直链域名异常",
     );
-    change("校验直链");
+    change("验证 · 校验直链");
     const check = await get(url.href);
     ensure(
       check.headers
@@ -152,13 +165,11 @@ async function attempt(
   const start = Date.now();
   try {
     return await Promise.race([
-      perform(),
       new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(Object.assign(Error(), { name: "TimeoutError" }));
-          controller.abort();
-        }, timeout);
+        expire = reject;
+        reset();
       }),
+      perform(),
     ]);
   } catch (e) {
     throw Error(site.name + " · " + stage + " · " + reason(e));
@@ -179,4 +190,12 @@ async function upload(bytes, ext, type, report, allowed = sites, send) {
   }
   throw Error(log.join(" / ") + "。未提交生成。");
 }
-module.exports = { sites, label, attempt, upload, systemFetch, reason };
+module.exports = {
+  timeoutMs,
+  sites,
+  label,
+  attempt,
+  upload,
+  systemFetch,
+  reason,
+};
